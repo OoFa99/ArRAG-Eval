@@ -6,7 +6,7 @@ The [project TODO](TODO.md) tracks benchmark fixes, implementation work, and fol
 
 ## How it works
 
-1. The corpus loader fetches ARCD and a subset of Arabic Wikipedia. The experiment runners normalize the Arabic text and split it into overlapping fixed-size chunks. [Corpus loader](src/data/corpus_download.py) · [Preprocessing](src/data/preprocessing.py) · [Chunking](src/chunking/strategies.py)
+1. The corpus loader fetches ARCD and a subset of Arabic Wikipedia. The experiment runners split each article into overlapping fixed-size passages and normalize the searchable text. [Corpus loader](src/data/corpus_download.py) · [Wikipedia chunking](src/data/wikipedia_chunks.py)
 2. The retrieval store embeds chunks with `intfloat/multilingual-e5-small` and stores them in Qdrant for dense search. BM25 ranks the same texts by keyword match in memory. When the collection is reopened, BM25 reads every Qdrant page and orders ties consistently by chunk ID. Hybrid search uses those shared IDs to combine the dense and keyword rankings with reciprocal rank fusion. [Retrieval store](src/retrieval/qdrant_store.py) · [Restart regression test](tests/test_qdrant_restart.py)
 3. The LangGraph pipeline retrieves chunks and sends them to Ollama with the question. In agentic mode, it can break complex questions into sub-queries, retrieve for each, deduplicate chunks by ID, and assess context sufficiency. The graph proceeds directly from that check to generation. [Pipeline](src/agent/pipeline.py)
 4. The scored runners use RAGEvaluator with the Ollama judge, then write per-question outputs and log aggregate metrics and artifacts to MLflow. [Metrics](src/evaluation/metrics.py) · [Judge](src/evaluation/judge.py)
@@ -14,6 +14,8 @@ The [project TODO](TODO.md) tracks benchmark fixes, implementation work, and fol
 The scored runners use the ARCD questions without using the reference answers. The pipeline's `evaluation_scores` field contains placeholder zeros. Use the evaluator output or the MLflow metrics for scored results. [Experiment presets](src/config.py)
 
 New Qdrant points use deterministic UUIDs derived from the chunk ID, which comes from the document ID and chunk position. Existing collections with integer point IDs are still readable. [Point ID regression test](tests/test_qdrant_point_ids.py)
+
+Wikipedia results include a `provenance` object with the article ID, title, URL, dataset snapshot, and original passage. The offsets are zero-based character positions in the dataset article's text, with an exclusive end. Sections and article revision IDs are recorded when available. The result's `text` field holds the normalized passage used for search. [Wikipedia chunking](src/data/wikipedia_chunks.py)
 
 ## Run locally
 

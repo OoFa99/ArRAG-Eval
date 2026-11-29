@@ -36,7 +36,7 @@ Add regression tests alongside each correctness fix below.
 
 - [x] Share canonical chunk IDs across dense and BM25 results, follow all Qdrant pages when rebuilding BM25, and keep tie order stable. Verified hybrid IDs, ranks, and scores across reopening. [Retrieval store](src/retrieval/qdrant_store.py) · [Restart tests](tests/test_qdrant_restart.py)
 - [x] Derive stable Qdrant point UUIDs from document-and-position chunk IDs. Verified point IDs across processes with different Python hash seeds. [Point ID test](tests/test_qdrant_point_ids.py)
-- [ ] Store article ID, title, URL, revision, section, offsets, original text, and the searchable representation.
+- [x] Carry Wikipedia article ID, title, URL, snapshot, source offsets, and original text through dense, BM25, and hybrid retrieval. Preserve section and revision metadata when available. [Article chunking](src/data/wikipedia_chunks.py)
 - [ ] Fingerprint corpus selection, preprocessing, chunking, embedding revision, and embedding input format. Use those fingerprints to select compatible collections so changed settings cannot silently reuse an older index.
 - [ ] Make index builds resumable and detect incomplete batches. Verify expected counts and mark an index ready only after all writes succeed. Test retries, partial writes, and compatibility errors.
 - [ ] Tighten Qdrant error handling. Distinguish a missing collection from network, authentication, or incompatible vector configuration errors, and surface partial BM25 loads explicitly.

@@ -1,4 +1,5 @@
 from contextlib import closing
+from types import SimpleNamespace
 from unittest.mock import Mock
 
 import numpy as np
@@ -6,6 +7,7 @@ import pytest
 from qdrant_client import QdrantClient
 from qdrant_client.http.models import PointStruct, Record
 
+from src.data.wikipedia_chunks import index_wikipedia, wikipedia_chunks
 from src.retrieval import qdrant_store
 
 
@@ -124,3 +126,70 @@ def test_failed_scroll_leaves_no_partial_bm25_index(open_store):
         assert store.corpus_ids == []
         assert store.added_documents == set()
         assert store.bm25 is None
+
+
+def test_wikipedia_retrieval_preserves_source_passages_after_reopening(open_store):
+    class Snapshot(list):
+        info = SimpleNamespace(config_name="20231101.ar")
+
+    wiki = Snapshot([
+        {
+            "id": "10", "title": "القاهرة", "url": "https://example.test/cairo",
+            "text": "== الجغرافيا ==\nالقَاهِرَة عاصمة مصر", "revision_id": "42",
+        },
+        {
+            "id": "20", "title": "مصر", "url": "https://example.test/egypt",
+            "text": CITY,
+        },
+    ])
+
+    before = open_store()
+    with closing(before.client):
+        chunks = list(wikipedia_chunks(wiki, chunk_size=3, overlap=0))
+        index_wikipedia(before, chunks)
+        index_wikipedia(before, chunks)
+        assert before.client.count(before.collection_name, exact=True).count == 2
+        expected = before.hybrid_query(QUERY, top_k=2)
+
+    after = open_store()
+    with closing(after.client):
+        assert after.hybrid_query(QUERY, top_k=2) == expected
+        by_id = {article["id"]: article for article in wiki}
+        for retrieve in (after.query, after.bm25_query, after.hybrid_query):
+            results = retrieve(QUERY, top_k=2)
+            assert {hit["provenance"]["article_id"] for hit in results} == {"10", "20"}
+            for hit in results:
+                info = hit["provenance"]
+                article = by_id[info["article_id"]]
+                assert info["title"] == article["title"]
+                assert info["url"] == article["url"]
+                assert info["snapshot"] == "20231101.ar"
+                assert info["revision_id"] == article.get("revision_id")
+                assert info["original_text"] == article["text"][info["start_char"]:info["end_char"]]
+                assert info["section"] == ("الجغرافيا" if article["id"] == "10" else None)
+                assert hit["text"] == (CAPITAL if article["id"] == "10" else CITY)
+
+
+def test_wikipedia_offsets_survive_overlap_and_normalization():
+    text = "أحمدُ  إبراهيم\nالقاهرة عاصمة"
+    row = {"id": "10", "title": "القاهرة", "url": "https://example.test", "text": text}
+    chunks = list(wikipedia_chunks([row], chunk_size=3, overlap=1))
+
+    assert [chunk.text for chunk in chunks] == ["احمد ابراهيم القاهرة", "القاهرة عاصمة"]
+    assert [chunk.chunk_index for chunk in chunks] == [0, 1]
+    assert [chunk.provenance["original_text"] for chunk in chunks] == [
+        "أحمدُ  إبراهيم\nالقاهرة", "القاهرة عاصمة"
+    ]
+    assert all(
+        text[chunk.provenance["start_char"]:chunk.provenance["end_char"]] == chunk.provenance["original_text"]
+        for chunk in chunks
+    )
+
+
+def test_article_indexing_rejects_a_legacy_corpus_collection(open_store):
+    store = open_store()
+    with closing(store.client):
+        store.add_documents([CAPITAL], "wikipedia_corpus")
+        with pytest.raises(ValueError, match="legacy Wikipedia index"):
+            index_wikipedia(store, [])
+        assert store.client.count(store.collection_name, exact=True).count == 1

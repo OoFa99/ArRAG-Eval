@@ -32,13 +32,28 @@ from sentence_transformers import SentenceTransformer
 from rank_bm25 import BM25Okapi
 import uuid
 
+from src.chunking.records import IndexedChunk
+
 logger = logging.getLogger(__name__)
 BM25_SCROLL_PAGE_SIZE = 1_000
+UPSERT_BATCH_SIZE = 100
 
 
 def _chunk_id(point_id: int | str, payload: dict[str, Any]) -> str:
     """Use the stored chunk ID, falling back to the ID of a legacy point."""
     return str(payload.get("chunk_id") or point_id)
+
+
+def _indexed_chunk_id(chunk: IndexedChunk) -> str:
+    return f"{chunk.document_id}_chunk_{chunk.chunk_index}"
+
+
+def _point_id(chunk: IndexedChunk) -> str:
+    return str(uuid.uuid5(uuid.NAMESPACE_URL, f"urn:arrag-eval:chunk:{_indexed_chunk_id(chunk)}"))
+
+
+def _provenance_fields(provenance: dict[str, Any] | None) -> dict[str, Any]:
+    return {"provenance": provenance} if provenance is not None else {}
 
 
 class VectorStoreQdrant:
@@ -153,16 +168,14 @@ class VectorStoreQdrant:
         self.collection_name = collection_name
         self.url = url
         
-        # Create or get collection
-        self._init_collection()
-        
         # BM25 components (in-memory)
         self.bm25 = None
         self.corpus = []
         self.corpus_ids = []
         self.added_documents = set()
-        
-        # Load existing documents from Qdrant
+        self._chunk_provenance = {}
+
+        self._init_collection()
         self._load_existing_documents()
     
     def _init_collection(self):
@@ -186,6 +199,7 @@ class VectorStoreQdrant:
         """Rebuild BM25 after reading every page of the collection."""
         chunks = []
         sources = set()
+        provenance = {}
         offset = None
         while True:
             points, offset = self.client.scroll(
@@ -197,7 +211,10 @@ class VectorStoreQdrant:
             )
             for point in points:
                 payload = point.payload or {}
-                chunks.append((_chunk_id(point.id, payload), payload.get("text") or ""))
+                chunk_id = _chunk_id(point.id, payload)
+                chunks.append((chunk_id, payload.get("text") or ""))
+                if "provenance" in payload:
+                    provenance[chunk_id] = payload["provenance"]
                 source = payload.get("source_document")
                 if source:
                     sources.add(source)
@@ -207,6 +224,7 @@ class VectorStoreQdrant:
 
         self._set_bm25_index(chunks)
         self.added_documents = sources
+        self._chunk_provenance = provenance
         logger.info("Loaded %d chunks from Qdrant for BM25", len(chunks))
 
     def _set_bm25_index(self, chunks: Iterable[tuple[str, str]]) -> None:
@@ -245,55 +263,46 @@ class VectorStoreQdrant:
         if not chunks:
             logger.warning(f"Empty chunk list for: {document_id}")
             return
-        
-        # Check idempotency
         if document_id in self.added_documents:
             logger.info(f"✓ Document '{document_id}' already indexed. Skipping.")
             return
-        
-        print(f"Adding {len(chunks)} chunks for document: {document_id}")
-        
-        # ============ Step 1: Embed with SentenceTransformer ============
-        embeddings = self.model.encode(chunks, normalize_embeddings=True)
-        
-        # ============ Step 2: Prepare points for Qdrant ============
-        points = []
-        chunk_ids = []
-        
-        for i, (chunk, embedding) in enumerate(zip(chunks, embeddings)):
-            # Generate unique ID (can also use f"{document_id}_chunk_{i}")
-            chunk_id = f"{document_id}_chunk_{i}"
-            chunk_ids.append(chunk_id)
-            
-            point = PointStruct(
-                id=str(uuid.uuid5(uuid.NAMESPACE_URL, f"urn:arrag-eval:chunk:{chunk_id}")),
-                vector=embedding.tolist(),
-                payload={
-                    "text": chunk,
-                    "source_document": document_id,
-                    "chunk_index": i,
-                    "chunk_id": chunk_id  # Store original ID in payload
-                }
-            )
-            points.append(point)
-        
-        # ============ Step 3: Upsert to Qdrant (batched) ============
-        batch_size = 100
-        for batch_idx in range(0, len(points), batch_size):
-            batch = points[batch_idx:batch_idx + batch_size]
-            self.client.upsert(
-                collection_name=self.collection_name,
-                points=batch
-            )
-            logger.debug(f"Upserted batch {batch_idx//batch_size + 1}")
-        
-        # ============ Step 4: Update BM25 index ============
-        self._set_bm25_index(chain(zip(self.corpus_ids, self.corpus), zip(chunk_ids, chunks)))
-        
-        # Track document
-        self.added_documents.add(document_id)
-        
-        print(f"✅ Added {len(chunks)} chunks")
+
+        self.add_chunks(IndexedChunk(document_id, i, text) for i, text in enumerate(chunks))
+
+    def add_chunks(self, chunks: Iterable[IndexedChunk]) -> None:
+        """Index a batch of chunks from documents absent from the collection."""
+        pending = [chunk for chunk in chunks if chunk.document_id not in self.added_documents]
+        if not pending:
+            return
+
+        self._upsert_chunks(pending)
+        entries = [(_indexed_chunk_id(chunk), chunk.text) for chunk in pending]
+        self._set_bm25_index(chain(zip(self.corpus_ids, self.corpus), entries))
+        self._chunk_provenance.update({
+            _indexed_chunk_id(chunk): chunk.provenance for chunk in pending if chunk.provenance is not None
+        })
+        self.added_documents.update(chunk.document_id for chunk in pending)
+
+    def _upsert_chunks(self, chunks: list[IndexedChunk]) -> None:
+        print(f"Adding {len(chunks)} chunks")
+        for start in range(0, len(chunks), UPSERT_BATCH_SIZE):
+            batch = chunks[start:start + UPSERT_BATCH_SIZE]
+            embeddings = self.model.encode([chunk.text for chunk in batch], normalize_embeddings=True)
+            points = [
+                PointStruct(
+                    id=_point_id(chunk),
+                    vector=embedding.tolist(),
+                    payload={
+                        "text": chunk.text,
+                        "source_document": chunk.document_id,
+                        "chunk_index": chunk.chunk_index,
+                        "chunk_id": _indexed_chunk_id(chunk),
+                        **_provenance_fields(chunk.provenance),
+                    },
+                )
+                for chunk, embedding in zip(batch, embeddings, strict=True)
+            ]
+            self.client.upsert(collection_name=self.collection_name, points=points, wait=True)
     
     def _tokenize_arabic(self, text: str) -> List[str]:
         """
@@ -364,7 +373,8 @@ class VectorStoreQdrant:
                 "id": _chunk_id(hit.id, payload),
                 "score": float(score),
                 "text": payload.get('text', ''),
-                "source": payload.get('source_document', '')
+                "source": payload.get('source_document', ''),
+                **_provenance_fields(payload.get("provenance")),
             })
             
         # # Format results
@@ -418,7 +428,8 @@ class VectorStoreQdrant:
                 "id": self.corpus_ids[i],
                 "score": float(scores[i]),
                 "text": self.corpus[i],
-                "source": "bm25"
+                "source": "bm25",
+                **_provenance_fields(self._chunk_provenance.get(self.corpus_ids[i])),
             }
             for i in top_indices
         ]
@@ -458,7 +469,10 @@ class VectorStoreQdrant:
         for rank, result in enumerate(semantic):
             doc_id = result['id']
             score = 1 / (rank + k + 1)
-            rrf_scores[doc_id] = {"text": result['text'], "score": score}
+            rrf_scores[doc_id] = {
+                "text": result["text"], "score": score,
+                **_provenance_fields(result.get("provenance")),
+            }
         
         # Add/combine BM25
         for rank, result in enumerate(bm25):
@@ -468,7 +482,10 @@ class VectorStoreQdrant:
             if doc_id in rrf_scores:
                 rrf_scores[doc_id]["score"] += score
             else:
-                rrf_scores[doc_id] = {"text": result['text'], "score": score}
+                rrf_scores[doc_id] = {
+                    "text": result["text"], "score": score,
+                    **_provenance_fields(result.get("provenance")),
+                }
         
         # Sort and return top-k
         sorted_results = sorted(
@@ -481,7 +498,8 @@ class VectorStoreQdrant:
             {
                 "id": doc_id,
                 "score": data["score"],
-                "text": data["text"]
+                "text": data["text"],
+                **_provenance_fields(data.get("provenance")),
             }
             for doc_id, data in sorted_results[:top_k]
         ]
@@ -494,6 +512,7 @@ class VectorStoreQdrant:
             self.corpus_ids = []
             self.bm25 = None
             self.added_documents.clear()
+            self._chunk_provenance.clear()
             self._init_collection()
             logger.info(f"Deleted and recreated: {self.collection_name}")
         except Exception as e:
@@ -566,7 +585,7 @@ def create_qdrant_store(collection_name: str = "arrag-eval",
         collection_name=collection_name,
         model_name=model_name,
         url=url or "http://localhost:6333",
-        api_key=api_key
+        api_key=api_key,
     )
 
 
