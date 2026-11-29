@@ -57,6 +57,23 @@ def test_missing_collection_is_a_first_run_warning(monkeypatch):
     client.create_collection.assert_not_called()
 
 
+def test_discovers_fingerprinted_collections_without_assuming_compatibility(monkeypatch):
+    client = Mock()
+    base = BASELINE_CONFIG.qdrant_collection_name
+    client.get_collections.return_value.collections = [
+        SimpleNamespace(name=base),
+        SimpleNamespace(name=f"{base}-{'a' * 64}"),
+    ]
+    monkeypatch.setattr(check_startup, "QdrantClient", Mock(return_value=client))
+
+    service, collection = check_startup.check_qdrant(BASELINE_CONFIG, discover=True)
+
+    assert service.status == "OK"
+    assert collection.status == "WARN"
+    assert "Found 1 fingerprinted" in collection.detail
+    client.get_collection.assert_not_called()
+
+
 def test_dataset_check_does_not_create_a_cache(tmp_path):
     root = tmp_path / "missing"
     assert [check.status for check in check_startup.check_dataset_cache(root)] == ["WARN", "WARN"]
@@ -82,7 +99,7 @@ def test_cli_reports_status_and_exit_code(monkeypatch, capsys, status, exit_code
     monkeypatch.setattr("sys.argv", ["check_startup"])
     monkeypatch.setattr(check_startup, "load_dotenv", Mock())
     monkeypatch.setattr(check_startup, "check_ollama", lambda _: [check_startup.Check(status, "Ollama", "Detail")])
-    monkeypatch.setattr(check_startup, "check_qdrant", lambda _: [])
+    monkeypatch.setattr(check_startup, "check_qdrant", lambda _, **kwargs: [])
     monkeypatch.setattr(check_startup, "check_dataset_cache", lambda _: [])
 
     assert check_startup.main() == exit_code

@@ -13,17 +13,14 @@ Run:
     mlflow ui   # in a separate terminal, to view the logged run
 """
 
-import os
 import json
 import mlflow
 from dotenv import load_dotenv
 
 from src.config import BASELINE_CONFIG
 from src.data.corpus_download import load_arcd, load_wikipedia
-from src.data.preprocessing import preprocess_corpus
-from src.chunking.strategies import chunk_fixed_size
+from src.data.wikipedia_index import open_wikipedia_index, prepare_wikipedia_index
 from src.agent.pipeline import ArRAGPipeline
-from src.retrieval.qdrant_store import create_qdrant_store
 
 # Only needed for optional QDRANT_API_KEY (cloud Qdrant), same as run_baseline.py
 load_dotenv()
@@ -51,42 +48,27 @@ def main():
         arcd = load_arcd()
         wiki = load_wikipedia(corpus_size=config.corpus_size)
 
-        # ---- 2. Preprocess ----
-        wiki_cleaned = preprocess_corpus(wiki["text"])
+        # ---- 2. Index into Qdrant ----
+        index = prepare_wikipedia_index(wiki, config)
+        vector_store = open_wikipedia_index(index, config)
+        mlflow.log_metric("num_chunks", len(index.chunks))
 
-        # ---- 3. Chunk ----
-        chunks = []
-        for doc in wiki_cleaned:
-            chunks.extend(
-                chunk_fixed_size(doc, chunk_size=config.chunk_size, overlap=config.chunk_overlap)
-            )
-        mlflow.log_metric("num_chunks", len(chunks))
-
-        # ---- 4. Index into Qdrant ----
-        vector_store = create_qdrant_store(
-            collection_name=config.qdrant_collection_name,
-            model_name=config.embedding_model,
-            url=config.qdrant_url,
-            api_key=config.qdrant_api_key or os.getenv("QDRANT_API_KEY"),
-        )
-        vector_store.add_documents(chunks, document_id="wikipedia_corpus")
-
-        # ---- 5. Pipeline (local Ollama — no api_key) ----
+        # ---- 3. Pipeline (local Ollama — no api_key) ----
         print(f"Using Ollama model: {config.llm_model} @ {config.ollama_host}")
         pipeline = ArRAGPipeline(config=config, vector_store=vector_store)
 
-        # ---- 6. Run ----
+        # ---- 4. Run ----
         test_data = arcd["validation"][: config.num_test_samples]
         results = pipeline.run_batch(test_data["question"])
 
-        # ---- 7. Log a sample result + full outputs as MLFlow artifacts ----
+        # ---- 5. Log a sample result + full outputs as MLFlow artifacts ----
         mlflow.log_dict(results[0], "sample_result.json")
 
         with open(OUTPUT_PATH, "w", encoding="utf-8") as f:
             json.dump(results, f, indent=2, ensure_ascii=False)
         mlflow.log_artifact(OUTPUT_PATH)
 
-        # ---- 8. A couple of headline run-level metrics worth tracking now ----
+        # ---- 6. Log aggregate metrics ----
         mlflow.log_metric("num_questions", len(results))
         if results:
             mlflow.log_metric(

@@ -53,6 +53,10 @@ class ExperimentConfig(BaseModel):
         default="intfloat/multilingual-e5-small",
         description="HuggingFace embedding model"
     )
+    embedding_revision: str | None = Field(
+        default=None,
+        description="Optional Hugging Face embedding model branch, tag, or commit"
+    )
     
     vector_store_type: Literal["qdrant", "chroma"] = Field(
         default="qdrant",
@@ -121,10 +125,12 @@ class ExperimentConfig(BaseModel):
 
 # ========================= PRE-CONFIGURED CONFIGS =========================
 
+WIKIPEDIA_COLLECTION = "arrag-eval-wikipedia"
+
 BASELINE_CONFIG = ExperimentConfig(
     experiment_name="baseline-qdrant-local",
     vector_store_type="qdrant",
-    qdrant_collection_name="arrag-eval",
+    qdrant_collection_name=WIKIPEDIA_COLLECTION,
     qdrant_url="http://localhost:6333",
     embedding_model="intfloat/multilingual-e5-small",
     retriever_type="hybrid",
@@ -146,7 +152,7 @@ QDRANT_CLOUD_CONFIG = ExperimentConfig(
 SEMANTIC_CONFIG = ExperimentConfig(
     experiment_name="semantic-qdrant-local",
     vector_store_type="qdrant",
-    qdrant_collection_name="arrag-eval",
+    qdrant_collection_name=WIKIPEDIA_COLLECTION,
     qdrant_url="http://localhost:6333",
     embedding_model="intfloat/multilingual-e5-small",
     retriever_type="hybrid",
@@ -168,7 +174,7 @@ SEMANTIC_CONFIG = ExperimentConfig(
 DENSE_CONFIG = ExperimentConfig(
     experiment_name="ablation-dense",
     vector_store_type="qdrant",
-    qdrant_collection_name="arrag-eval",
+    qdrant_collection_name=WIKIPEDIA_COLLECTION,
     qdrant_url="http://localhost:6333",
     embedding_model="intfloat/multilingual-e5-small",
     retriever_type="dense",
@@ -181,7 +187,7 @@ DENSE_CONFIG = ExperimentConfig(
 HYBRID_CONFIG = ExperimentConfig(
     experiment_name="ablation-hybrid",
     vector_store_type="qdrant",
-    qdrant_collection_name="arrag-eval",
+    qdrant_collection_name=WIKIPEDIA_COLLECTION,
     qdrant_url="http://localhost:6333",
     embedding_model="intfloat/multilingual-e5-small",
     retriever_type="hybrid",
@@ -194,7 +200,7 @@ HYBRID_CONFIG = ExperimentConfig(
 AGENTIC_CONFIG = ExperimentConfig(
     experiment_name="ablation-agentic",
     vector_store_type="qdrant",
-    qdrant_collection_name="arrag-eval",
+    qdrant_collection_name=WIKIPEDIA_COLLECTION,
     qdrant_url="http://localhost:6333",
     embedding_model="intfloat/multilingual-e5-small",
     retriever_type="hybrid",

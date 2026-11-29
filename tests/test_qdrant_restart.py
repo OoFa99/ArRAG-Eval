@@ -8,6 +8,8 @@ from qdrant_client import QdrantClient
 from qdrant_client.http.models import PointStruct, Record
 
 from src.data.wikipedia_chunks import index_wikipedia, wikipedia_chunks
+from src.config import ExperimentConfig
+from src.data.wikipedia_index import open_wikipedia_index, prepare_wikipedia_index
 from src.retrieval import qdrant_store
 
 
@@ -39,7 +41,7 @@ def open_store(tmp_path, monkeypatch):
         return client
 
     monkeypatch.setattr(qdrant_store, "QdrantClient", open_qdrant)
-    monkeypatch.setattr(qdrant_store, "SentenceTransformer", lambda model_name: FixedEmbeddings())
+    monkeypatch.setattr(qdrant_store, "SentenceTransformer", lambda model_name, **kwargs: FixedEmbeddings())
     monkeypatch.setattr(qdrant_store, "BM25_SCROLL_PAGE_SIZE", 2, raising=False)
     return qdrant_store.VectorStoreQdrant
 
@@ -193,3 +195,19 @@ def test_article_indexing_rejects_a_legacy_corpus_collection(open_store):
         with pytest.raises(ValueError, match="legacy Wikipedia index"):
             index_wikipedia(store, [])
         assert store.client.count(store.collection_name, exact=True).count == 1
+
+
+def test_fingerprinted_collections_isolate_corpus_selections(open_store, monkeypatch):
+    cairo = {"id": "10", "title": "القاهرة", "url": "https://example.test/cairo", "text": CAPITAL}
+    city = {"id": "20", "title": "مصر", "url": "https://example.test/egypt", "text": CITY}
+    config = ExperimentConfig(embedding_revision="a" * 40)
+    larger = prepare_wikipedia_index([cairo, city], config)
+    smaller = prepare_wikipedia_index([cairo], config)
+
+    with closing(QdrantClient(":memory:")) as client:
+        monkeypatch.setattr(qdrant_store, "QdrantClient", lambda **kwargs: client)
+        for index, expected_count in ((larger, 2), (smaller, 1), (larger, 2)):
+            store = open_wikipedia_index(index, config)
+            assert store.collection_name == index.collection_name
+            assert client.count(store.collection_name, exact=True).count == expected_count
+            assert len(store.hybrid_query(QUERY)) == expected_count

@@ -5,6 +5,7 @@ from collections.abc import Iterator
 from contextlib import closing
 import os
 from pathlib import Path
+import re
 from typing import Literal, NamedTuple
 
 from dotenv import load_dotenv
@@ -52,7 +53,7 @@ def check_ollama(config: ExperimentConfig) -> Iterator[Check]:
         yield Check("FAIL", "Ollama model", f"{model} is missing. On the server, run: ollama pull {model}")
 
 
-def check_qdrant(config: ExperimentConfig) -> Iterator[Check]:
+def check_qdrant(config: ExperimentConfig, *, discover: bool = False) -> Iterator[Check]:
     name = config.qdrant_collection_name
     component = "Qdrant"
     try:
@@ -65,6 +66,16 @@ def check_qdrant(config: ExperimentConfig) -> Iterator[Check]:
             collections = client.get_collections().collections
             yield Check("OK", "Qdrant", f"Collection list available at {config.qdrant_url}.")
             component = "Qdrant collection"
+            if discover:
+                pattern = re.compile(rf"{re.escape(name)}-[0-9a-f]{{64}}")
+                count = sum(pattern.fullmatch(collection.name) is not None for collection in collections)
+                detail = (
+                    f"Found {count} fingerprinted collection(s) under {name}. "
+                    "Pass --collection with the exact name to verify its vector schema."
+                    if count else f"No fingerprinted collection under {name}. The experiment can create one."
+                )
+                yield Check("WARN", component, detail)
+                return
             if not any(collection.name == name for collection in collections):
                 yield Check("WARN", "Qdrant collection", f"{name} is missing. The experiment can create it.")
                 return
@@ -123,12 +134,17 @@ def check_dataset_cache(root: Path) -> Iterator[Check]:
 
 
 def main() -> int:
-    argparse.ArgumentParser(description=__doc__).parse_args()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--collection", help="Exact Qdrant collection name to verify.")
+    args = parser.parse_args()
     load_dotenv()
+    config = BASELINE_CONFIG.model_copy()
+    if args.collection:
+        config.qdrant_collection_name = args.collection
     failed = False
     for checks in (
-        check_ollama(BASELINE_CONFIG),
-        check_qdrant(BASELINE_CONFIG),
+        check_ollama(config),
+        check_qdrant(config, discover=args.collection is None),
         check_dataset_cache(Path(DATA_PATH)),
     ):
         for status, component, detail in checks:

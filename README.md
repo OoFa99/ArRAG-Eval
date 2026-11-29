@@ -58,12 +58,12 @@ The first run may download datasets and the embedding model. With the commands b
 
 Run `uv run --locked python -m scripts.check_startup` before starting an experiment. With an activated pip environment, use `python -m scripts.check_startup`.
 
-The check uses the baseline settings and reads the Ollama model list, the Qdrant collection schema, and local dataset cache metadata. A missing cache or collection is a first-run warning. An unreachable service, a missing Ollama model, or an incompatible collection returns exit code 1. For the default E5 model, the collection should have a single unnamed 384-dimensional dense vector with Cosine distance. Verifying which model produced existing vectors requires separate index metadata.
+The check reads the Ollama model list, discovers fingerprinted Qdrant collections, and checks local dataset cache metadata. Pass `--collection <name>` to verify the schema of the exact collection printed by an experiment. A missing cache or collection is a first-run warning. An unreachable service, a missing Ollama model, or an incompatible collection returns exit code 1. For the default E5 model, the collection should have a single unnamed 384-dimensional dense vector with Cosine distance.
 
 | Command | What it does |
 | --- | --- |
 | `python -m experiments.run_baseline` | Runs hybrid retrieval for 20 questions and writes `baseline_outputs.json`. |
-| `python -m experiments.run_baseline_metrics` | Scores the baseline and writes `detailed_scores.json`, reusing `baseline_metrics_outputs.json` if present. |
+| `python -m experiments.run_baseline_metrics` | Scores the baseline and writes `detailed_scores.json`, reusing an output cache for the same index fingerprint if present. |
 | `python -m experiments.run_ablation` | Builds or reuses one index for all three retrieval configurations, scores the same questions for each, and logs three MLflow runs. |
 | `python -m scripts.create_ablation_table` | Reads the experiment configured in the script and writes `ablation_table.md`. |
 
@@ -128,5 +128,5 @@ The saved ablation in `ArRAG-Eval-Full` contains three completed runs with 20 qu
 
 - The current ablation runner is set to 100 questions and logs to `ArRAG-Eval-Full 2`. The table generator and analysis notebook point at `ArRAG-Eval-Full`.
 - The semantic metrics runner calls the fixed-size chunker and can reuse previously saved outputs. A semantic chunking comparison requires a separate run that actually uses semantic chunks. [Semantic metrics runner](experiments/run_semantic_metrics.py)
-- Multiple runners reuse the `arrag-eval` collection and the same corpus ID. The store skips indexing when that ID already exists, so changing the chunking or corpus size can leave the previous index in use.
+- The Wikipedia presets use `arrag-eval-wikipedia` as a collection name prefix. The suffix fingerprints the prepared passages and provenance, chunking and preprocessing formats, embedding input format, and resolved model commit or local model files. Matching inputs reuse a collection. A changed corpus selection or chunk size picks a different collection.
 - Agentic retrieval can supply more chunks than the other configurations because `top_k` applies per sub-query. The existing ablation compares the end-to-end configurations at their current settings.

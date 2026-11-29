@@ -28,17 +28,14 @@ Run:
     python scripts/create_ablation_table.py
 """
 
-import os
 import json
 import mlflow
 from dotenv import load_dotenv
 
 from src.config import ExperimentConfig, DENSE_CONFIG, HYBRID_CONFIG, AGENTIC_CONFIG
 from src.data.corpus_download import load_arcd, load_wikipedia
-from src.data.preprocessing import preprocess_corpus
-from src.chunking.strategies import chunk_fixed_size
+from src.data.wikipedia_index import open_wikipedia_index, prepare_wikipedia_index
 from src.agent.pipeline import ArRAGPipeline
-from src.retrieval.qdrant_store import create_qdrant_store
 from src.evaluation.judge import LLMJudge
 from src.evaluation.metrics import RAGEvaluator
 
@@ -56,21 +53,8 @@ def build_shared_index(base_config: ExperimentConfig):
     only the retrieval strategy at query time differs, so reindexing per
     config would just be paying 3x the embedding cost for nothing."""
     wiki = load_wikipedia(corpus_size=CORPUS_SIZE)
-    wiki_cleaned = preprocess_corpus(wiki["text"])
-
-    chunks = []
-    for doc in wiki_cleaned:
-        chunks.extend(
-            chunk_fixed_size(doc, chunk_size=base_config.chunk_size, overlap=base_config.chunk_overlap)
-        )
-
-    vector_store = create_qdrant_store(
-        collection_name=base_config.qdrant_collection_name,
-        model_name=base_config.embedding_model,
-        url=base_config.qdrant_url,
-        api_key=base_config.qdrant_api_key or os.getenv("QDRANT_API_KEY"),
-    )
-    vector_store.add_documents(chunks, document_id="wikipedia_corpus")
+    index = prepare_wikipedia_index(wiki, base_config)
+    vector_store = open_wikipedia_index(index, base_config)
     return vector_store
 
 

@@ -1,5 +1,5 @@
 """
-Runs the baseline pipeline (or reuses a previous run's baseline_outputs.json
+Runs the baseline pipeline (or reuses its article-level output cache
 if present) and scores every result with the LLM-judge-based RAGEvaluator:
 faithfulness, answer relevance, context precision.
 
@@ -22,57 +22,43 @@ from dotenv import load_dotenv
 
 from src.config import BASELINE_CONFIG
 from src.data.corpus_download import load_arcd, load_wikipedia
-from src.data.preprocessing import preprocess_corpus
-from src.chunking.strategies import chunk_fixed_size
+from src.data.wikipedia_index import open_wikipedia_index, prepare_wikipedia_index
 from src.agent.pipeline import ArRAGPipeline
-from src.retrieval.qdrant_store import create_qdrant_store
 from src.evaluation.judge import LLMJudge
 from src.evaluation.metrics import RAGEvaluator
 
 load_dotenv()
 
 MLFLOW_EXPERIMENT_NAME = "ArRAG-Eval_baseline_metrics"
-BASELINE_OUTPUTS_PATH = "baseline_metrics_outputs.json"
+BASELINE_OUTPUTS_PREFIX = "baseline_metrics_article_outputs"
 DETAILED_SCORES_PATH = "detailed_scores.json"
 
 
 def get_pipeline_results(config):
-    """Reuse baseline_outputs.json if present, otherwise run the pipeline fresh.
+    """Reuse the article-level output cache if present, otherwise run the pipeline.
 
     Skipping regeneration when outputs already exist avoids re-paying for
     slow local generation every time you only want to re-score or tweak
-    the judge. Delete baseline_outputs.json to force a fresh run.
+    the judge.
     """
-    if os.path.exists(BASELINE_OUTPUTS_PATH):
-        print(f"Found existing {BASELINE_OUTPUTS_PATH}, reusing it "
+    wiki = load_wikipedia(corpus_size=config.corpus_size)
+    index = prepare_wikipedia_index(wiki, config)
+    outputs_path = f"{BASELINE_OUTPUTS_PREFIX}-{index.fingerprint}.json"
+    if os.path.exists(outputs_path):
+        print(f"Found existing {outputs_path}, reusing it "
               f"(delete the file to force a fresh pipeline run).")
-        with open(BASELINE_OUTPUTS_PATH, "r", encoding="utf-8") as f:
+        with open(outputs_path, "r", encoding="utf-8") as f:
             return json.load(f)
 
     print("No cached outputs found — running the pipeline from scratch.")
     arcd = load_arcd()
-    wiki = load_wikipedia(corpus_size=config.corpus_size)
-    wiki_cleaned = preprocess_corpus(wiki["text"])
-
-    chunks = []
-    for doc in wiki_cleaned:
-        chunks.extend(
-            chunk_fixed_size(doc, chunk_size=config.chunk_size, overlap=config.chunk_overlap)
-        )
-
-    vector_store = create_qdrant_store(
-        collection_name=config.qdrant_collection_name,
-        model_name=config.embedding_model,
-        url=config.qdrant_url,
-        api_key=config.qdrant_api_key or os.getenv("QDRANT_API_KEY"),
-    )
-    vector_store.add_documents(chunks, document_id="wikipedia_corpus")
+    vector_store = open_wikipedia_index(index, config)
 
     pipeline = ArRAGPipeline(config=config, vector_store=vector_store)
     test_data = arcd["validation"][: config.num_test_samples]
     results = pipeline.run_batch(test_data["question"])
 
-    with open(BASELINE_OUTPUTS_PATH, "w", encoding="utf-8") as f:
+    with open(outputs_path, "w", encoding="utf-8") as f:
         json.dump(results, f, indent=2, ensure_ascii=False)
 
     return results

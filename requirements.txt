@@ -157,6 +157,7 @@ huey==2.6.0
     # via mlflow
 huggingface-hub==1.33.0
     # via
+    #   arrag-eval
     #   datasets
     #   sentence-transformers
     #   tokenizers
