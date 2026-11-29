@@ -84,6 +84,31 @@ def test_legacy_point_without_chunk_id_still_fuses(open_store):
     assert results == [{"id": "17", "text": CAPITAL, "score": pytest.approx(2 / 61)}]
 
 
+def test_reopening_and_indexing_the_same_legacy_document_keeps_its_point(open_store):
+    before = open_store()
+    with closing(before.client) as client:
+        client.upsert(
+            collection_name=before.collection_name,
+            points=[PointStruct(
+                id=17,
+                vector=[1.0, 0.0],
+                payload={
+                    "text": CAPITAL,
+                    "source_document": "legacy",
+                    "chunk_id": "legacy_chunk_0",
+                    "chunk_index": 0,
+                },
+            )],
+        )
+
+    after = open_store()
+    with closing(after.client) as client:
+        after.add_documents([CAPITAL], "legacy")
+        points, _ = client.scroll(after.collection_name)
+
+    assert [(point.id, point.payload["chunk_id"]) for point in points] == [(17, "legacy_chunk_0")]
+
+
 def test_failed_scroll_leaves_no_partial_bm25_index(open_store):
     store = open_store()
     with closing(store.client) as client:

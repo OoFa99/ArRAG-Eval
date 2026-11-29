@@ -266,7 +266,7 @@ class VectorStoreQdrant:
             chunk_ids.append(chunk_id)
             
             point = PointStruct(
-                id=hash(chunk_id) % (2**63),  # Convert string to int64
+                id=str(uuid.uuid5(uuid.NAMESPACE_URL, f"urn:arrag-eval:chunk:{chunk_id}")),
                 vector=embedding.tolist(),
                 payload={
                     "text": chunk,

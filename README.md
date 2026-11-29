@@ -13,6 +13,8 @@ The [project TODO](TODO.md) tracks benchmark fixes, implementation work, and fol
 
 The scored runners use the ARCD questions without using the reference answers. The pipeline's `evaluation_scores` field contains placeholder zeros. Use the evaluator output or the MLflow metrics for scored results. [Experiment presets](src/config.py)
 
+New Qdrant points use deterministic UUIDs derived from the chunk ID, which comes from the document ID and chunk position. Existing collections with integer point IDs are still readable. [Point ID regression test](tests/test_qdrant_point_ids.py)
+
 ## Run locally
 
 Use Python 3.12 and run these commands from the repository root. The default installation includes the experiment pipeline. Tests and notebooks are opt-in. [uv dependency groups](https://docs.astral.sh/uv/concepts/dependencies/#dependency-groups)
