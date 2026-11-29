@@ -67,7 +67,7 @@ def test_hub_branch_is_resolved_and_the_store_loads_that_commit(monkeypatch, tmp
     download.assert_called_once_with(config.embedding_model, filename="config.json", revision="stable")
     assert create.call_args.kwargs["model_revision"] == commit
     assert create.call_args.kwargs["collection_name"] == index.collection_name
-    store.add_chunks.assert_called_once_with(index.chunks)
+    store.ensure_chunks.assert_called_once_with(index.chunks)
 
 
 def test_changing_local_model_files_changes_the_fingerprint(tmp_path):

@@ -179,8 +179,12 @@ class VectorStoreQdrant:
         self.added_documents = set()
         self._chunk_provenance = {}
 
-        self._init_collection()
-        self._load_existing_documents()
+        try:
+            self._init_collection()
+            self._load_existing_documents()
+        except Exception:
+            self.client.close()
+            raise
     
     def _init_collection(self):
         """Create collection if it doesn't exist."""
@@ -202,6 +206,7 @@ class VectorStoreQdrant:
     def _load_existing_documents(self):
         """Rebuild BM25 after reading every page of the collection."""
         chunks = []
+        point_ids = set()
         sources = set()
         provenance = {}
         offset = None
@@ -214,6 +219,7 @@ class VectorStoreQdrant:
                 with_vectors=False,
             )
             for point in points:
+                point_ids.add(point.id)
                 payload = point.payload or {}
                 chunk_id = _chunk_id(point.id, payload)
                 chunks.append((chunk_id, payload.get("text") or ""))
@@ -229,6 +235,7 @@ class VectorStoreQdrant:
         self._set_bm25_index(chunks)
         self.added_documents = sources
         self._chunk_provenance = provenance
+        self._point_ids = point_ids
         logger.info("Loaded %d chunks from Qdrant for BM25", len(chunks))
 
     def _set_bm25_index(self, chunks: Iterable[tuple[str, str]]) -> None:
@@ -286,6 +293,40 @@ class VectorStoreQdrant:
             _indexed_chunk_id(chunk): chunk.provenance for chunk in pending if chunk.provenance is not None
         })
         self.added_documents.update(chunk.document_id for chunk in pending)
+        self._point_ids.update(_point_id(chunk) for chunk in pending)
+
+    def ensure_chunks(self, chunks: list[IndexedChunk]) -> None:
+        """Complete a collection dedicated to this exact chunk plan and verify it."""
+        vectors = self.client.get_collection(self.collection_name).config.params.vectors
+        if (
+            not isinstance(vectors, VectorParams) or vectors.multivector_config is not None
+            or vectors.size != self.embedding_dim or vectors.distance != Distance.COSINE
+        ):
+            raise ValueError(
+                f"Collection {self.collection_name!r} has an incompatible vector configuration. "
+                f"Expected a single unnamed {self.embedding_dim}-dimensional vector with Cosine distance."
+            )
+
+        expected = {_point_id(chunk): chunk for chunk in chunks}
+        if len(expected) != len(chunks):
+            raise ValueError("The index plan contains duplicate chunk IDs.")
+
+        unexpected = self._point_ids - expected.keys()
+        if unexpected:
+            raise ValueError(f"Collection {self.collection_name!r} has {len(unexpected)} unexpected point IDs.")
+
+        missing = [chunk for point_id, chunk in expected.items() if point_id not in self._point_ids]
+        if missing:
+            self._upsert_chunks(missing)
+            # Reload from Qdrant so BM25 uses the same points as dense retrieval.
+            self._load_existing_documents()
+
+        count = self.client.count(self.collection_name, exact=True).count
+        if count != len(expected) or self._point_ids != expected.keys():
+            raise RuntimeError(
+                f"Could not verify collection {self.collection_name!r}: expected {len(expected)} points, "
+                f"found {count} by exact count and {len(self._point_ids & expected.keys())} matching IDs."
+            )
 
     def _upsert_chunks(self, chunks: list[IndexedChunk]) -> None:
         print(f"Adding {len(chunks)} chunks")
@@ -517,6 +558,7 @@ class VectorStoreQdrant:
             self.bm25 = None
             self.added_documents.clear()
             self._chunk_provenance.clear()
+            self._point_ids.clear()
             self._init_collection()
             logger.info(f"Deleted and recreated: {self.collection_name}")
         except Exception as e:

@@ -65,10 +65,10 @@ def wikipedia_chunks(wiki, *, chunk_size: int, overlap: int) -> Iterator[Indexed
 
 
 def index_wikipedia(store, chunks: list[IndexedChunk]) -> None:
-    """Bulk-index prepared article chunks into the selected collection."""
+    """Complete and verify the collection for these prepared article chunks."""
     if "wikipedia_corpus" in store.added_documents:
         raise ValueError(
             f"Collection {store.collection_name!r} contains the legacy Wikipedia index. "
             "Use a fresh collection for article-level provenance."
         )
-    store.add_chunks(chunks)
+    store.ensure_chunks(chunks)

@@ -1,14 +1,16 @@
 from contextlib import closing
+from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import Mock
 
 import numpy as np
 import pytest
 from qdrant_client import QdrantClient
-from qdrant_client.http.models import PointStruct, Record
+from qdrant_client.http.models import Distance, PointStruct, Record, VectorParams
 
 from src.data.wikipedia_chunks import index_wikipedia, wikipedia_chunks
 from src.config import ExperimentConfig
+from src.data.preprocessing import preprocess_text
 from src.data.wikipedia_index import open_wikipedia_index, prepare_wikipedia_index
 from src.retrieval import qdrant_store
 
@@ -29,6 +31,7 @@ class FixedEmbeddings:
             CAPITAL: [1.0, 0.0],
             CITY: [0.8, 0.6],
             DISTRACTOR: [0.0, 1.0],
+            preprocess_text(DISTRACTOR): [0.0, 1.0],
         }
         return np.array([vectors[text] for text in texts])
 
@@ -211,3 +214,92 @@ def test_fingerprinted_collections_isolate_corpus_selections(open_store, monkeyp
             assert store.collection_name == index.collection_name
             assert client.count(store.collection_name, exact=True).count == expected_count
             assert len(store.hybrid_query(QUERY)) == expected_count
+
+
+@pytest.fixture
+def resumable_index():
+    config = ExperimentConfig(embedding_revision="a" * 40)
+    article = {
+        "id": "10", "title": QUERY, "url": "https://example.test/cairo",
+        "text": f"{CAPITAL}\n== المدينة ==\n{CITY}\n== مدن أخرى ==\n{DISTRACTOR}",
+    }
+    index = prepare_wikipedia_index([article], config)
+    # Keep the embedded Qdrant storage path short on Windows.
+    return replace(index, collection_name="resume"), config
+
+
+def test_wikipedia_index_resumes_an_interrupted_article(open_store, resumable_index, monkeypatch):
+    index, config = resumable_index
+    connect = qdrant_store.QdrantClient
+    uploaded = []
+
+    def connect_with_upload_tracking(**kwargs):
+        client = connect(**kwargs)
+        upsert = client.upsert
+
+        def upload(**kwargs):
+            batch = [point.payload["chunk_index"] for point in kwargs["points"]]
+            uploaded.append(batch)
+            if len(uploaded) == 2:
+                raise RuntimeError("upload interrupted")
+            return upsert(**kwargs)
+
+        client.upsert = upload
+        return client
+
+    monkeypatch.setattr(qdrant_store, "QdrantClient", connect_with_upload_tracking)
+    monkeypatch.setattr(qdrant_store, "UPSERT_BATCH_SIZE", 2, raising=False)
+    with pytest.raises(RuntimeError, match="upload interrupted"):
+        open_wikipedia_index(index, config)
+
+    with closing(connect()) as client:
+        assert client.count(index.collection_name, exact=True).count == 2
+
+    store = open_wikipedia_index(index, config)
+    with closing(store.client) as client:
+        assert client.count(index.collection_name, exact=True).count == 3
+        assert {hit["id"] for hit in store.hybrid_query(QUERY)} == {
+            f"wikipedia:unknown:10_chunk_{i}" for i in range(3)
+        }
+
+    with closing(open_wikipedia_index(index, config).client):
+        assert uploaded == [[0, 1], [2], [2]]
+
+
+def test_wikipedia_index_checks_ids_even_when_point_count_matches(open_store, resumable_index):
+    index, config = resumable_index
+    store = open_store(collection_name=index.collection_name)
+    with closing(store.client) as client:
+        client.upsert(index.collection_name, [PointStruct(id=i, vector=[1.0, 0.0]) for i in range(3)])
+
+    with pytest.raises(ValueError, match="unexpected point IDs"):
+        open_wikipedia_index(index, config)
+
+
+def test_wikipedia_index_rejects_incompatible_vectors(open_store, resumable_index):
+    index, config = resumable_index
+    with closing(qdrant_store.QdrantClient()) as client:
+        client.create_collection(index.collection_name, vectors_config=VectorParams(size=3, distance=Distance.COSINE))
+
+    with pytest.raises(ValueError, match="incompatible vector configuration"):
+        open_wikipedia_index(index, config)
+
+
+def test_wikipedia_index_detects_incomplete_acknowledged_write(open_store, resumable_index, monkeypatch):
+    index, config = resumable_index
+    connect = qdrant_store.QdrantClient
+
+    def connect_with_incomplete_upload(**kwargs):
+        client = connect(**kwargs)
+        upsert = client.upsert
+
+        def upload(**kwargs):
+            kwargs["points"] = kwargs["points"][:-1]
+            return upsert(**kwargs)
+
+        client.upsert = upload
+        return client
+
+    monkeypatch.setattr(qdrant_store, "QdrantClient", connect_with_incomplete_upload)
+    with pytest.raises(RuntimeError, match="expected 3 points.*found 2"):
+        open_wikipedia_index(index, config)

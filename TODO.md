@@ -38,7 +38,7 @@ Add regression tests alongside each correctness fix below.
 - [x] Derive stable Qdrant point UUIDs from document-and-position chunk IDs. Verified point IDs across processes with different Python hash seeds. [Point ID test](tests/test_qdrant_point_ids.py)
 - [x] Carry Wikipedia article ID, title, URL, snapshot, source offsets, and original text through dense, BM25, and hybrid retrieval. Preserve section and revision metadata when available. [Article chunking](src/data/wikipedia_chunks.py)
 - [x] Fingerprint the prepared corpus, preprocessing, chunking, embedding revision, and embedding input format to select compatible Qdrant collections. Verified corpus isolation and reuse with identical inputs. [Index selection](src/data/wikipedia_index.py)
-- [ ] Make index builds resumable and detect incomplete batches. Verify expected counts and mark an index ready only after all writes succeed. Test retries, partial writes, and compatibility errors.
+- [x] Resume Wikipedia index builds by uploading missing point IDs. Verify vector configuration, point IDs, and the exact Qdrant count before reporting readiness. Tested interrupted uploads, incomplete writes, unexpected points, and incompatible vectors. [Index recovery tests](tests/test_qdrant_restart.py)
 - [ ] Tighten Qdrant error handling. Distinguish a missing collection from network, authentication, or incompatible vector configuration errors, and surface partial BM25 loads explicitly.
 
 **Done when** a clean environment runs the offline tests and the same fixed queries produce equivalent rankings across index restarts.

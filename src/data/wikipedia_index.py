@@ -103,4 +103,5 @@ def open_wikipedia_index(index: WikipediaIndex, config: ExperimentConfig):
     except Exception:
         store.client.close()
         raise
+    print(f"Wikipedia index ready: {len(index.chunks)} verified chunks")
     return store
