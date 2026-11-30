@@ -67,7 +67,7 @@ When an experiment opens an index, it creates a collection only if Qdrant report
 | `python -m experiments.run_baseline` | Runs hybrid retrieval for 20 questions and writes `baseline_outputs.json`. |
 | `python -m experiments.run_baseline_metrics` | Scores the baseline and writes `detailed_scores.json`, reusing an output cache for the same index fingerprint if present. |
 | `python -m experiments.run_ablation` | Builds or reuses one index for all three retrieval configurations, scores the same questions for each, and logs three MLflow runs. |
-| `python -m scripts.create_ablation_table` | Reads the experiment configured in the script and writes `ablation_table.md`. |
+| `python -m scripts.create_ablation_table` | Reads the experiment configured in the script and writes `outputs/ablation_table.md`. |
 
 ### Live pipeline smoke test
 
@@ -118,7 +118,7 @@ Use the GPU environment's Python for commands that should use this PyTorch build
 | Answer relevance | Mean embedding similarity between the original question and questions generated from the answer. |
 | Context precision | Mean precision across all retrieval cutoffs. The judge labels chunks by whether they contributed to the generated answer. |
 
-The saved ablation in `ArRAG-Eval-Full` contains three completed runs with 20 questions per configuration and a logged corpus size of 500. Dense retrieval led on context precision and answer relevance, and agentic retrieval led on faithfulness in this run.
+The [historical ablation report](reports/ablation_table.md) records three completed runs from `ArRAG-Eval-Full` with 20 questions per configuration and a logged corpus size of 500. Dense retrieval led on context precision and answer relevance, and agentic retrieval led on faithfulness in this run. Regenerating the table writes to `outputs/`.
 
 | Configuration | Context precision | Faithfulness | Answer relevance |
 | --- | ---: | ---: | ---: |

@@ -1,7 +1,7 @@
 """
 scripts/create_ablation_table.py
 
-Pulls every run from the "ArRAG-Eval" MLFlow experiment and renders a
+Pulls every run from the "ArRAG-Eval-Full" MLflow experiment and renders a
 markdown comparison table (context precision / faithfulness / answer
 relevance) — the ablation table format from the roadmap's "what to share
 on LinkedIn" example.
@@ -12,15 +12,17 @@ table doesn't show stale duplicate rows from earlier, possibly-broken
 runs.
 
 Run:
-    python scripts/create_ablation_table.py
+    python -m scripts.create_ablation_table
 Writes:
-    ablation_table.md
+    outputs/ablation_table.md
 """
+
+from pathlib import Path
 
 import mlflow
 
 MLFLOW_EXPERIMENT_NAME = "ArRAG-Eval-Full"
-OUTPUT_PATH = "ablation_table.md"
+OUTPUT_PATH = Path("outputs") / "ablation_table.md"
 
 METRIC_COLUMNS = [
     ("context_precision", "Context Precision"),
@@ -88,8 +90,8 @@ def main():
     table_md = "\n".join(lines)
     print(table_md)
 
-    with open(OUTPUT_PATH, "w", encoding="utf-8") as f:
-        f.write(f"# ArRAG-Eval Ablation Results\n\n{table_md}\n")
+    OUTPUT_PATH.parent.mkdir(parents=True, exist_ok=True)
+    OUTPUT_PATH.write_text(f"# ArRAG-Eval Ablation Results\n\n{table_md}\n", encoding="utf-8")
 
     print(f"\n✓ Written to {OUTPUT_PATH}")
 
