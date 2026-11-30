@@ -26,7 +26,10 @@ from collections.abc import Iterable
 from itertools import chain
 import logging
 from typing import List, Dict, Any, Optional
+from grpc import RpcError, StatusCode
+from httpx import TransportError
 from qdrant_client import QdrantClient
+from qdrant_client.http.exceptions import ResponseHandlingException, UnexpectedResponse
 from qdrant_client.http.models import Distance, VectorParams, PointStruct
 from sentence_transformers import SentenceTransformer
 from rank_bm25 import BM25Okapi
@@ -109,7 +112,9 @@ class VectorStoreQdrant:
             model_revision (str | None): Hugging Face commit to load for the embedding model
         
         Raises:
-            ConnectionError: If cannot connect to Qdrant server
+            ConnectionError: If Qdrant is unreachable
+            PermissionError: If Qdrant rejects the request credentials or permissions
+            ValueError: If the collection has an incompatible vector configuration
         
         Setup Instructions:
             
@@ -152,23 +157,7 @@ class VectorStoreQdrant:
         
         # Initialize Qdrant client
         print(f"Connecting to Qdrant at {url}...")
-        try:
-            self.client = QdrantClient(
-                url=url,
-                api_key=api_key,
-                prefer_grpc=prefer_grpc
-            )
-            # Test connection
-            self.client.get_collections()
-            logger.info("✓ Successfully connected to Qdrant")
-        except Exception as e:
-            raise ConnectionError(
-                f"Could not connect to Qdrant at {url}. "
-                f"Make sure Qdrant is running. "
-                f"Start with: docker run -p 6333:6333 qdrant/qdrant:latest\n"
-                f"Error: {e}"
-            )
-        
+        self.client = QdrantClient(url=url, api_key=api_key, prefer_grpc=prefer_grpc)
         self.collection_name = collection_name
         self.url = url
         
@@ -186,22 +175,40 @@ class VectorStoreQdrant:
             self.client.close()
             raise
     
-    def _init_collection(self):
-        """Create collection if it doesn't exist."""
+    def _init_collection(self) -> None:
+        """Open a compatible collection, creating it when Qdrant confirms it is missing."""
+        target = f"collection {self.collection_name!r} at {self.url}"
         try:
-            self.client.get_collection(self.collection_name)
-            logger.info(f"✓ Loaded existing collection: {self.collection_name}")
-        except Exception:
-            # Collection doesn't exist, create it
-            print(f"Creating new collection: {self.collection_name}")
-            self.client.create_collection(
-                collection_name=self.collection_name,
-                vectors_config=VectorParams(
-                    size=self.embedding_dim,
-                    distance=Distance.COSINE
+            if not self.client.collection_exists(self.collection_name):
+                logger.info("Creating Qdrant %s", target)
+                self.client.create_collection(
+                    collection_name=self.collection_name,
+                    vectors_config=VectorParams(size=self.embedding_dim, distance=Distance.COSINE),
                 )
+            vectors = self.client.get_collection(self.collection_name).config.params.vectors
+        except (UnexpectedResponse, RpcError) as error:
+            status = error.status_code if isinstance(error, UnexpectedResponse) else error.code()
+            if status in (401, 403, StatusCode.UNAUTHENTICATED, StatusCode.PERMISSION_DENIED):
+                raise PermissionError(
+                    f"Qdrant denied access to {target} ({status}). Check your credentials and permissions."
+                ) from error
+            if status in (StatusCode.UNAVAILABLE, StatusCode.DEADLINE_EXCEEDED):
+                raise ConnectionError(f"Could not reach Qdrant {target} ({status}).") from error
+            raise RuntimeError(f"Qdrant could not open {target} ({status}).") from error
+        except ResponseHandlingException as error:
+            if isinstance(error.source, TransportError):
+                raise ConnectionError(f"Could not reach Qdrant {target}. Check that Qdrant is running.") from error
+            raise RuntimeError(f"Could not read Qdrant's response for {target}.") from error
+
+        if (
+            not isinstance(vectors, VectorParams) or vectors.multivector_config is not None
+            or vectors.size != self.embedding_dim or vectors.distance != Distance.COSINE
+        ):
+            raise ValueError(
+                f"Qdrant {target} has an incompatible vector configuration. "
+                f"Expected a single unnamed {self.embedding_dim}-dimensional vector with Cosine distance."
             )
-            logger.info(f"✓ Created collection: {self.collection_name}")
+        logger.info("Opened Qdrant %s", target)
     
     def _load_existing_documents(self):
         """Rebuild BM25 after reading every page of the collection."""
@@ -210,14 +217,21 @@ class VectorStoreQdrant:
         sources = set()
         provenance = {}
         offset = None
+        page = 1
         while True:
-            points, offset = self.client.scroll(
-                collection_name=self.collection_name,
-                limit=BM25_SCROLL_PAGE_SIZE,
-                offset=offset,
-                with_payload=True,
-                with_vectors=False,
-            )
+            try:
+                points, offset = self.client.scroll(
+                    collection_name=self.collection_name,
+                    limit=BM25_SCROLL_PAGE_SIZE,
+                    offset=offset,
+                    with_payload=True,
+                    with_vectors=False,
+                )
+            except Exception as error:
+                raise RuntimeError(
+                    f"Could not rebuild BM25 for Qdrant collection {self.collection_name!r}: "
+                    f"page {page} failed after reading {len(chunks)} chunks."
+                ) from error
             for point in points:
                 point_ids.add(point.id)
                 payload = point.payload or {}
@@ -231,6 +245,7 @@ class VectorStoreQdrant:
 
             if offset is None:
                 break
+            page += 1
 
         self._set_bm25_index(chunks)
         self.added_documents = sources
@@ -297,16 +312,6 @@ class VectorStoreQdrant:
 
     def ensure_chunks(self, chunks: list[IndexedChunk]) -> None:
         """Complete a collection dedicated to this exact chunk plan and verify it."""
-        vectors = self.client.get_collection(self.collection_name).config.params.vectors
-        if (
-            not isinstance(vectors, VectorParams) or vectors.multivector_config is not None
-            or vectors.size != self.embedding_dim or vectors.distance != Distance.COSINE
-        ):
-            raise ValueError(
-                f"Collection {self.collection_name!r} has an incompatible vector configuration. "
-                f"Expected a single unnamed {self.embedding_dim}-dimensional vector with Cosine distance."
-            )
-
         expected = {_point_id(chunk): chunk for chunk in chunks}
         if len(expected) != len(chunks):
             raise ValueError("The index plan contains duplicate chunk IDs.")

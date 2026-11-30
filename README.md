@@ -60,6 +60,8 @@ Run `uv run --locked python -m scripts.check_startup` before starting an experim
 
 The check reads the Ollama model list, discovers fingerprinted Qdrant collections, and checks local dataset cache metadata. Pass `--collection <name>` to verify the schema of the exact collection printed by an experiment. A missing cache or collection is a first-run warning. An unreachable service, a missing Ollama model, or an incompatible collection returns exit code 1. For the default E5 model, the collection should have a single unnamed 384-dimensional dense vector with Cosine distance.
 
+When an experiment opens an index, it creates a collection only if Qdrant reports that the collection is missing. Connection and credential failures report separate errors. The store checks the vector configuration before loading BM25. If a page fails to load, the error includes the collection name, page number, and number of chunks read so far.
+
 | Command | What it does |
 | --- | --- |
 | `python -m experiments.run_baseline` | Runs hybrid retrieval for 20 questions and writes `baseline_outputs.json`. |

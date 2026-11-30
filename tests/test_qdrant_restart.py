@@ -3,9 +3,12 @@ from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import Mock
 
+from grpc import RpcError, StatusCode
+import httpx
 import numpy as np
 import pytest
 from qdrant_client import QdrantClient
+from qdrant_client.http.exceptions import ResponseHandlingException, UnexpectedResponse
 from qdrant_client.http.models import Distance, PointStruct, Record, VectorParams
 
 from src.data.wikipedia_chunks import index_wikipedia, wikipedia_chunks
@@ -75,6 +78,71 @@ def test_hybrid_rankings_survive_restart_and_load_all_pages(open_store):
     assert [result["score"] for result in hybrid] == pytest.approx([2 / 61, 2 / 62, 2 / 63])
 
 
+def test_store_creates_only_a_missing_collection(open_store, monkeypatch):
+    with closing(QdrantClient(":memory:")) as local:
+        client = Mock(spec=QdrantClient, wraps=local)
+        client.close = Mock()
+        monkeypatch.setattr(qdrant_store, "QdrantClient", lambda **kwargs: client)
+
+        open_store(collection_name="fresh")
+        open_store(collection_name="fresh")
+
+    client.create_collection.assert_called_once()
+    assert client.create_collection.call_args.kwargs["collection_name"] == "fresh"
+
+
+class QdrantRpcError(RpcError):
+    def __init__(self, status):
+        self.status = status
+
+    def code(self):
+        return self.status
+
+
+@pytest.mark.parametrize(("operation", "failure", "error_type", "message"), [
+    ("collection_exists", ResponseHandlingException(httpx.ConnectError("refused")), ConnectionError, "reach Qdrant"),
+    ("collection_exists", UnexpectedResponse(401, "Unauthorized", b"", httpx.Headers()), PermissionError, "credentials"),
+    ("get_collection", UnexpectedResponse(403, "Forbidden", b"", httpx.Headers()), PermissionError, "credentials"),
+    ("collection_exists", UnexpectedResponse(503, "Unavailable", b"", httpx.Headers()), RuntimeError, "503"),
+    ("collection_exists", QdrantRpcError(StatusCode.UNAVAILABLE), ConnectionError, "reach Qdrant"),
+    ("collection_exists", QdrantRpcError(StatusCode.PERMISSION_DENIED), PermissionError, "credentials"),
+])
+def test_failed_collection_lookup_does_not_create(open_store, monkeypatch, operation, failure, error_type, message):
+    client = Mock(spec=QdrantClient)
+    client.collection_exists.return_value = True
+    getattr(client, operation).side_effect = failure
+    monkeypatch.setattr(qdrant_store, "QdrantClient", lambda **kwargs: client)
+
+    with pytest.raises(error_type, match=message) as caught:
+        open_store(collection_name="existing")
+
+    assert "existing" in str(caught.value)
+    assert caught.value.__cause__ is failure
+    client.create_collection.assert_not_called()
+    client.scroll.assert_not_called()
+    client.close.assert_called_once()
+
+
+@pytest.mark.parametrize("vectors", [
+    VectorParams(size=3, distance=Distance.COSINE),
+    VectorParams(size=2, distance=Distance.DOT),
+    {"named": VectorParams(size=2, distance=Distance.COSINE)},
+])
+def test_store_rejects_incompatible_vectors_before_scrolling(open_store, monkeypatch, vectors):
+    with closing(QdrantClient(":memory:")) as local:
+        local.create_collection("incompatible", vectors_config=vectors)
+        client = Mock(spec=QdrantClient, wraps=local)
+        client.close = Mock()
+        monkeypatch.setattr(qdrant_store, "QdrantClient", lambda **kwargs: client)
+
+        with pytest.raises(ValueError, match="incompatible vector configuration"):
+            open_store(collection_name="incompatible")
+
+    client.scroll.assert_not_called()
+    client.create_collection.assert_not_called()
+    client.close.assert_called_once()
+
+
 def test_legacy_point_without_chunk_id_still_fuses(open_store):
     before = open_store()
     with closing(before.client) as client:
@@ -119,14 +187,16 @@ def test_reopening_and_indexing_the_same_legacy_document_keeps_its_point(open_st
 def test_failed_scroll_leaves_no_partial_bm25_index(open_store):
     store = open_store()
     with closing(store.client) as client:
+        scroll_error = RuntimeError("request failed")
         client.scroll.side_effect = [
             ([Record(id=17, payload={"text": CAPITAL, "source_document": "partial"})], 18),
-            RuntimeError("second page failed"),
+            scroll_error,
         ]
 
-        with pytest.raises(RuntimeError, match="second page failed"):
+        with pytest.raises(RuntimeError, match=f"{store.collection_name!r}.*page 2.*1 chunk") as caught:
             store._load_existing_documents()
 
+        assert caught.value.__cause__ is scroll_error
         assert store.corpus == []
         assert store.corpus_ids == []
         assert store.added_documents == set()
