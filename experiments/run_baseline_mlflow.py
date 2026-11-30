@@ -13,7 +13,6 @@ Run:
     mlflow ui   # in a separate terminal, to view the logged run
 """
 
-import json
 import mlflow
 from dotenv import load_dotenv
 
@@ -21,12 +20,13 @@ from src.config import BASELINE_CONFIG
 from src.data.corpus_download import load_arcd, load_wikipedia
 from src.data.wikipedia_index import open_wikipedia_index, prepare_wikipedia_index
 from src.agent.pipeline import ArRAGPipeline
+from src.evaluation.result_files import OUTPUTS_DIR, write_results
 
 # Only needed for optional QDRANT_API_KEY (cloud Qdrant), same as run_baseline.py
 load_dotenv()
 
 MLFLOW_EXPERIMENT_NAME = "ArRAG-Eval"
-OUTPUT_PATH = "baseline_outputs.json"
+OUTPUT_PATH = OUTPUTS_DIR / "baseline_outputs.json"
 
 
 def main():
@@ -64,9 +64,8 @@ def main():
         # ---- 5. Log a sample result + full outputs as MLFlow artifacts ----
         mlflow.log_dict(results[0], "sample_result.json")
 
-        with open(OUTPUT_PATH, "w", encoding="utf-8") as f:
-            json.dump(results, f, indent=2, ensure_ascii=False)
-        mlflow.log_artifact(OUTPUT_PATH)
+        write_results(OUTPUT_PATH, results)
+        mlflow.log_artifact(str(OUTPUT_PATH))
 
         # ---- 6. Log aggregate metrics ----
         mlflow.log_metric("num_questions", len(results))

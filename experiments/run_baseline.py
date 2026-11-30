@@ -1,9 +1,9 @@
-import json
 from dotenv import load_dotenv
 from src.config import BASELINE_CONFIG
 from src.data.corpus_download import load_arcd, load_wikipedia
 from src.data.wikipedia_index import open_wikipedia_index, prepare_wikipedia_index
 from src.agent.pipeline import ArRAGPipeline
+from src.evaluation.result_files import OUTPUTS_DIR, write_results
 
 # Load environment variables
 load_dotenv()
@@ -36,8 +36,8 @@ test_data = arcd["validation"][:20]
 results = pipeline.run_batch(test_data["question"])
 
 # 5. Save outputs
-with open("baseline_outputs.json", "w", encoding="utf-8") as f:
-    json.dump(results, f, indent=2, ensure_ascii=False)
+outputs_path = OUTPUTS_DIR / "baseline_outputs.json"
+write_results(outputs_path, results)
 
-print("✓ Complete. Review baseline_outputs.json manually.")
+print(f"✓ Complete. Review {outputs_path} manually.")
 print("Qdrant Stats:", vector_store.get_stats())

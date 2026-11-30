@@ -28,7 +28,6 @@ Run:
     python scripts/create_ablation_table.py
 """
 
-import json
 import mlflow
 from dotenv import load_dotenv
 
@@ -38,6 +37,7 @@ from src.data.wikipedia_index import open_wikipedia_index, prepare_wikipedia_ind
 from src.agent.pipeline import ArRAGPipeline
 from src.evaluation.judge import LLMJudge
 from src.evaluation.metrics import RAGEvaluator
+from src.evaluation.result_files import OUTPUTS_DIR, write_results
 
 load_dotenv()
 
@@ -90,10 +90,9 @@ def run_one_config(config: ExperimentConfig, vector_store, test_questions, evalu
         ]
         mlflow.log_dict(serializable, "scores.json")
 
-        outputs_path = f"ablation_{config.experiment_name}_outputs.json"
-        with open(outputs_path, "w", encoding="utf-8") as f:
-            json.dump(results, f, indent=2, ensure_ascii=False)
-        mlflow.log_artifact(outputs_path)
+        outputs_path = OUTPUTS_DIR / f"ablation_{config.experiment_name}_outputs.json"
+        write_results(outputs_path, results)
+        mlflow.log_artifact(str(outputs_path))
 
         print(
             f"✓ {config.experiment_name}: "

@@ -64,10 +64,14 @@ When an experiment opens an index, it creates a collection only if Qdrant report
 
 | Command | What it does |
 | --- | --- |
-| `python -m experiments.run_baseline` | Runs hybrid retrieval for 20 questions and writes `baseline_outputs.json`. |
-| `python -m experiments.run_baseline_metrics` | Scores the baseline and writes `detailed_scores.json`, reusing an output cache for the same index fingerprint if present. |
-| `python -m experiments.run_ablation` | Builds or reuses one index for all three retrieval configurations, scores the same questions for each, and logs three MLflow runs. |
+| `python -m experiments.run_baseline` | Runs hybrid retrieval for 20 questions and writes `outputs/baseline_outputs.json`. |
+| `python -m experiments.run_baseline_mlflow` | Writes the same baseline output file and logs it as an MLflow artifact. |
+| `python -m experiments.run_baseline_metrics` | Reuses matching cached answers when available and writes `outputs/detailed_scores.json`. |
+| `python -m experiments.run_semantic_metrics` | Reuses matching cached answers when available and writes `outputs/semantic_detailed_scores.json`. |
+| `python -m experiments.run_ablation` | Shares one index across three retrieval configurations, writes per-configuration outputs in `outputs/`, and logs three MLflow runs. |
 | `python -m scripts.create_ablation_table` | Reads the experiment configured in the script and writes `outputs/ablation_table.md`. |
+
+The baseline and semantic metrics runners look for their fingerprinted answer cache in `outputs/` first, then for the same filename at the repository root. To rerun generation for that index, remove matching cache files from both locations. Git ignores `outputs/`.
 
 ### Live pipeline smoke test
 

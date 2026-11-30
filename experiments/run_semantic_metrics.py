@@ -8,8 +8,6 @@ Run:
     python experiments/run_semantic_metrics.py
 """
 
-import os
-import json
 import mlflow
 from dotenv import load_dotenv
 
@@ -19,24 +17,23 @@ from src.data.wikipedia_index import open_wikipedia_index, prepare_wikipedia_ind
 from src.agent.pipeline import ArRAGPipeline
 from src.evaluation.judge import LLMJudge
 from src.evaluation.metrics import RAGEvaluator
+from src.evaluation.result_files import OUTPUTS_DIR, read_cached_results, write_results
 
 load_dotenv()
 
 MLFLOW_EXPERIMENT_NAME = "ArRAG-Eval_semantic_metrics"
 SEMANTIC_OUTPUTS_PREFIX = "semantic_metrics_article_outputs"
-DETAILED_SCORES_PATH = "semantic_detailed_scores.json"
+DETAILED_SCORES_PATH = OUTPUTS_DIR / "semantic_detailed_scores.json"
 
 
 def get_pipeline_results(config):
     """Reuse the article-level output cache if present, otherwise run the pipeline."""
     wiki = load_wikipedia(corpus_size=config.corpus_size)
     index = prepare_wikipedia_index(wiki, config)
-    outputs_path = f"{SEMANTIC_OUTPUTS_PREFIX}-{index.fingerprint}.json"
-    if os.path.exists(outputs_path):
-        print(f"Found existing {outputs_path}, reusing it "
-              f"(delete the file to force a fresh pipeline run).")
-        with open(outputs_path, "r", encoding="utf-8") as f:
-            return json.load(f)
+    outputs_path = OUTPUTS_DIR / f"{SEMANTIC_OUTPUTS_PREFIX}-{index.fingerprint}.json"
+    cached_results = read_cached_results(outputs_path)
+    if cached_results is not None:
+        return cached_results
 
     print("No cached outputs found — running the pipeline from scratch.")
     arcd = load_arcd()
@@ -46,8 +43,7 @@ def get_pipeline_results(config):
     test_data = arcd["validation"][: config.num_test_samples]
     results = pipeline.run_batch(test_data["question"])
 
-    with open(outputs_path, "w", encoding="utf-8") as f:
-        json.dump(results, f, indent=2, ensure_ascii=False)
+    write_results(outputs_path, results)
 
     return results
 
@@ -88,8 +84,7 @@ def main():
         {metric_name: metric_result.to_dict() for metric_name, metric_result in sample.items()}
         for sample in eval_results
     ]
-    with open(DETAILED_SCORES_PATH, "w", encoding="utf-8") as f:
-        json.dump(serializable_eval_results, f, indent=2, ensure_ascii=False)
+    write_results(DETAILED_SCORES_PATH, serializable_eval_results)
 
     mlflow.set_experiment(MLFLOW_EXPERIMENT_NAME)
     with mlflow.start_run(run_name="week2-semantic-with-eval"):
