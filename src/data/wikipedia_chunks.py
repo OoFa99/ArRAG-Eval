@@ -4,6 +4,7 @@ from collections.abc import Iterator
 import re
 
 from src.chunking.records import IndexedChunk
+from src.chunking.strategies import CHUNKING_FORMATS, chunk_spans, validate_chunk_window
 from src.data.preprocessing import preprocess_text
 
 
@@ -12,7 +13,6 @@ _HEADING = re.compile(
     r"|#{1,6}[ \t]+(?P<markdown>[^\r\n]+?))[ \t]*\r?$",
     re.MULTILINE,
 )
-_WORD = re.compile(r"\S+")
 
 
 def _sections(text: str) -> Iterator[tuple[int, int, str | None]]:
@@ -25,10 +25,13 @@ def _sections(text: str) -> Iterator[tuple[int, int, str | None]]:
     yield start, len(text), section
 
 
-def wikipedia_chunks(wiki, *, chunk_size: int, overlap: int) -> Iterator[IndexedChunk]:
+def wikipedia_chunks(wiki, *, chunk_size: int, overlap: int, strategy: str = "fixed", encoder=None) -> Iterator[IndexedChunk]:
     """Split raw article text, then normalize each passage for retrieval."""
-    if not 0 <= overlap < chunk_size:
-        raise ValueError("Expected 0 <= overlap < chunk_size")
+    validate_chunk_window(chunk_size, overlap)
+    if strategy not in CHUNKING_FORMATS:
+        raise ValueError(f"Unknown chunk strategy: {strategy!r}")
+    if strategy == "semantic" and encoder is None:
+        raise ValueError("Semantic chunking requires an embedding encoder")
 
     snapshot = getattr(getattr(wiki, "info", None), "config_name", None)
     for article in wiki:
@@ -44,10 +47,10 @@ def wikipedia_chunks(wiki, *, chunk_size: int, overlap: int) -> Iterator[Indexed
         }
         chunk_index = 0
         for section_start, section_end, section in _sections(text):
-            words = list(_WORD.finditer(text, section_start, section_end))
-            for i in range(0, len(words), chunk_size - overlap):
-                start = words[i].start()
-                end = words[min(i + chunk_size, len(words)) - 1].end()
+            for start, end in chunk_spans(
+                text, section_start, section_end,
+                strategy=strategy, chunk_size=chunk_size, overlap=overlap, encoder=encoder,
+            ):
                 original = text[start:end]
                 normalized = preprocess_text(original)
                 if normalized:

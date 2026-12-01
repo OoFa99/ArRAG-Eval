@@ -81,7 +81,7 @@ Add regression tests alongside each correctness fix below.
 
 ### Arabic retrieval and chunking
 
-- [ ] Wire fixed, sentence, and semantic chunking through a single config-driven selector. Move the useful hybrid chunking prototype into the tested path. Fix invalid overlaps, dropped short passages, and over-limit single sentences. Make structure-aware splitting preserve paragraph and section boundaries. [Chunking strategies](src/chunking/strategies.py) · [Semantic runner](experiments/run_semantic_metrics.py)
+- [x] Route Wikipedia indexing through the configured fixed, sentence, or semantic strategy. The sentence-based strategies preserve short passages and paragraph boundaries, and split oversized sentences within the word limit. Verified provenance and separate fingerprints while preserving existing fixed-strategy indexes. [Chunking strategies](src/chunking/strategies.py) · [Index tests](tests/test_wikipedia_index.py)
 - [ ] Benchmark Arabic normalization, punctuation handling, clitic segmentation, light stemming, and character n-grams. Evaluate CAMeL Tools where it fits. Keep original passage text and measure the effects on names, digits, and code-switched queries.
 - [ ] Sweep chunk size, overlap, candidate depth, final `k`, and RRF parameters on the development split. Evaluate a stronger multilingual encoder or Arabic-capable reranker only after the baseline is stable. Compare relevance gains against latency and memory.
 - [ ] Test deduplication of overlapping evidence and cross-sub-query reranking. Maintain distinct passages required for multi-hop answers and evaluate evidence coverage after packing.

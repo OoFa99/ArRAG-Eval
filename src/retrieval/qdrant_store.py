@@ -95,7 +95,8 @@ class VectorStoreQdrant:
                  api_key: Optional[str] = None,
                  prefer_grpc: bool = False,
                  *,
-                 model_revision: str | None = None):
+                 model_revision: str | None = None,
+                 encoder: SentenceTransformer | None = None):
         """
         Initialize Qdrant vector store.
         
@@ -110,6 +111,7 @@ class VectorStoreQdrant:
             api_key (str): API key for cloud Qdrant (optional for local)
             prefer_grpc (bool): Use gRPC instead of REST (faster but needs Docker config)
             model_revision (str | None): Hugging Face commit to load for the embedding model
+            encoder (SentenceTransformer | None): Embedding model already loaded for indexing
         
         Raises:
             ConnectionError: If Qdrant is unreachable
@@ -149,9 +151,11 @@ class VectorStoreQdrant:
             ...     api_key=os.getenv("QDRANT_API_KEY")
             ... )
         """
-        print(f"Loading embedding model: {model_name}...")
-        model_options = {"revision": model_revision} if model_revision is not None else {}
-        self.model = SentenceTransformer(model_name, **model_options)
+        if encoder is None:
+            print(f"Loading embedding model: {model_name}...")
+            model_options = {"revision": model_revision} if model_revision is not None else {}
+            encoder = SentenceTransformer(model_name, **model_options)
+        self.model = encoder
         self.embedding_dim = self.model.get_embedding_dimension()
         self.model_name = model_name
         
@@ -606,7 +610,8 @@ def create_qdrant_store(collection_name: str = "arrag-eval",
                        url: Optional[str] = None,
                        api_key: Optional[str] = None,
                        *,
-                       model_revision: str | None = None) -> VectorStoreQdrant:
+                       model_revision: str | None = None,
+                       encoder: SentenceTransformer | None = None) -> VectorStoreQdrant:
     """
     Convenience function to create a Qdrant store.
     
@@ -617,6 +622,7 @@ def create_qdrant_store(collection_name: str = "arrag-eval",
         url: Custom Qdrant URL (overrides local)
         api_key: API key for cloud Qdrant
         model_revision: Hugging Face commit to load for the embedding model
+        encoder: Embedding model already loaded for indexing
     
     Returns:
         VectorStoreQdrant instance
@@ -641,6 +647,7 @@ def create_qdrant_store(collection_name: str = "arrag-eval",
         url=url or "http://localhost:6333",
         api_key=api_key,
         model_revision=model_revision,
+        encoder=encoder,
     )
 
 

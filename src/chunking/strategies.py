@@ -1,7 +1,95 @@
-from typing import List
+from collections.abc import Iterator
+from itertools import chain
 import re
+from typing import List
+
 import numpy as np
-from numpy.typing import NDArray
+
+
+CHUNKING_FORMATS = {
+    "fixed": "section-aware-fixed-words-v1",
+    "sentence": "section-paragraph-sentences-words-v1",
+    "semantic": "section-paragraph-semantic-words-v1",
+}
+SEMANTIC_SIMILARITY_THRESHOLD = 0.72
+_WORD = re.compile(r"\S+")
+_PARAGRAPH_BREAK = re.compile(r"\r?\n(?:[ \t]*\r?\n)+")
+_SENTENCE_END = re.compile(r"""[.!?؟]+["'»”’\)\]]*(?=\s|$)|\r?\n""")
+Span = tuple[int, int]
+
+
+def validate_chunk_window(chunk_size: int, overlap: int) -> None:
+    if not 0 <= overlap < chunk_size:
+        raise ValueError("Expected 0 <= overlap < chunk_size")
+
+
+def _fixed_word_spans(text: str, start: int, end: int, chunk_size: int, overlap: int) -> Iterator[Span]:
+    words = list(_WORD.finditer(text, start, end))
+    for i in range(0, len(words), chunk_size - overlap):
+        yield words[i].start(), words[min(i + chunk_size, len(words)) - 1].end()
+
+
+def _sentence_spans(text: str, start: int, end: int, chunk_size: int, overlap: int) -> Iterator[Span]:
+    boundaries = chain((match.end() for match in _SENTENCE_END.finditer(text, start, end)), (end,))
+    for boundary in boundaries:
+        raw = text[start:boundary]
+        sentence = raw.strip()
+        if sentence:
+            left = start + len(raw) - len(raw.lstrip())
+            right = left + len(sentence)
+            if len(sentence.split()) <= chunk_size:
+                yield left, right
+            else:
+                yield from _fixed_word_spans(text, left, right, chunk_size, overlap)
+        start = boundary
+
+
+def _adjacent_similarities(sentences: list[str], encoder) -> Iterator[float]:
+    embeddings = encoder.encode(sentences, normalize_embeddings=True)
+    for first, second in zip(embeddings[:-1], embeddings[1:]):
+        yield float(np.dot(first, second))
+
+
+def _semantic_spans(text: str, sentences: list[Span], chunk_size: int, encoder) -> Iterator[Span]:
+    if len(sentences) < 2:
+        yield from sentences
+        return
+
+    fragments = [text[start:end] for start, end in sentences]
+    similarities = _adjacent_similarities(fragments, encoder)
+    start, end = sentences[0]
+    word_count = len(fragments[0].split())
+    for (next_start, next_end), fragment, similarity in zip(sentences[1:], fragments[1:], similarities, strict=True):
+        next_words = len(fragment.split())
+        if (
+            next_start < end or word_count + next_words > chunk_size
+            or similarity < SEMANTIC_SIMILARITY_THRESHOLD
+        ):
+            yield start, end
+            start = next_start
+            word_count = 0
+        end = next_end
+        word_count += next_words
+    yield start, end
+
+
+def chunk_spans(
+    text: str, start: int, end: int, *, strategy: str, chunk_size: int, overlap: int, encoder=None,
+) -> Iterator[Span]:
+    """Split a section into source spans with the selected, validated chunk recipe."""
+    if strategy == "fixed":
+        yield from _fixed_word_spans(text, start, end, chunk_size, overlap)
+        return
+
+    paragraph_ends = chain(((match.start(), match.end()) for match in _PARAGRAPH_BREAK.finditer(text, start, end)),
+                           ((end, end),))
+    for paragraph_end, next_start in paragraph_ends:
+        sentences = _sentence_spans(text, start, paragraph_end, chunk_size, overlap)
+        if strategy == "sentence":
+            yield from sentences
+        else:
+            yield from _semantic_spans(text, list(sentences), chunk_size, encoder)
+        start = next_start
 
 # ========================= STRATEGY A =========================
 def chunk_fixed_size(text: str, 
@@ -9,6 +97,7 @@ def chunk_fixed_size(text: str,
                      overlap: int = 50, 
                      tokenizer=None) -> List[str]:
     """ Splits the input text into chunks of a specified size with optional overlap."""
+    validate_chunk_window(chunk_size, overlap)
     if tokenizer is None:
         # Default to simple whitespace tokenization if no tokenizer is provided
         tokens = text.split()
@@ -53,15 +142,11 @@ def chunk_semantic(text: str,
         return [text]
     
     # 2. Compute embeddings
-    embeddings: NDArray = embedding_model.encode(sentences, normalize_embeddings=True)
-    
     # 3. Find breakpoints using cosine similarity
     chunks = []
     start = 0
     
-    for i in range(1, len(sentences)):
-        similarity = float(np.dot(embeddings[i-1], embeddings[i]))
-        
+    for i, similarity in enumerate(_adjacent_similarities(sentences, embedding_model), start=1):
         if similarity < similarity_threshold:
             # Big semantic shift → create chunk
             chunk_text = ' '.join(sentences[start:i])

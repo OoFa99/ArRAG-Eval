@@ -6,7 +6,7 @@ The [project TODO](TODO.md) tracks benchmark fixes, implementation work, and fol
 
 ## How it works
 
-1. The corpus loader fetches ARCD and a subset of Arabic Wikipedia. The experiment runners split each article into overlapping fixed-size passages and normalize the searchable text. [Corpus loader](src/data/corpus_download.py) · [Wikipedia chunking](src/data/wikipedia_chunks.py)
+1. The corpus loader fetches ARCD and a subset of Arabic Wikipedia. The experiment runners split each article using the configured chunking strategy and normalize the searchable text. [Corpus loader](src/data/corpus_download.py) · [Wikipedia chunking](src/data/wikipedia_chunks.py)
 2. The retrieval store embeds chunks with `intfloat/multilingual-e5-small` and stores them in Qdrant for dense search. BM25 ranks the same texts by keyword match in memory. When the collection is reopened, BM25 reads every Qdrant page and orders ties consistently by chunk ID. Hybrid search uses those shared IDs to combine the dense and keyword rankings with reciprocal rank fusion. [Retrieval store](src/retrieval/qdrant_store.py) · [Restart regression test](tests/test_qdrant_restart.py)
 3. The LangGraph pipeline retrieves chunks and sends them to Ollama with the question. In agentic mode, it can break complex questions into sub-queries, retrieve for each, deduplicate chunks by ID, and assess context sufficiency. The graph proceeds directly from that check to generation. [Pipeline](src/agent/pipeline.py)
 4. The scored runners use RAGEvaluator with the Ollama judge, then write per-question outputs and log aggregate metrics and artifacts to MLflow. [Metrics](src/evaluation/metrics.py) · [Judge](src/evaluation/judge.py)
@@ -71,7 +71,7 @@ When an experiment opens an index, it creates a collection only if Qdrant report
 | `python -m experiments.run_baseline` | Runs hybrid retrieval for 20 questions and writes `outputs/baseline_outputs.json`. |
 | `python -m experiments.run_baseline_mlflow` | Writes the same baseline output file and logs it as an MLflow artifact. |
 | `python -m experiments.run_baseline_metrics` | Reuses matching cached answers when available and writes `outputs/detailed_scores.json`. |
-| `python -m experiments.run_semantic_metrics` | Reuses matching cached answers when available and writes `outputs/semantic_detailed_scores.json`. |
+| `python -m experiments.run_semantic_metrics` | Builds or reuses a semantic passage index and writes `outputs/semantic_detailed_scores.json`. |
 | `python -m experiments.run_ablation` | Shares one index across three retrieval configurations, writes per-configuration outputs in `outputs/`, and logs three MLflow runs. |
 | `python -m scripts.create_ablation_table` | Reads the experiment configured in the script and writes `outputs/ablation_table.md`. |
 
@@ -137,7 +137,7 @@ The [historical ablation report](reports/ablation_table.md) records three comple
 ## Caveats for new comparisons
 
 - The current ablation runner is set to 100 questions and logs to `ArRAG-Eval-Full 2`. The table generator and analysis notebook point at `ArRAG-Eval-Full`.
-- The semantic metrics runner calls the fixed-size chunker and can reuse previously saved outputs. A semantic chunking comparison requires a separate run that actually uses semantic chunks. [Semantic metrics runner](experiments/run_semantic_metrics.py)
-- The Wikipedia presets use `arrag-eval-wikipedia` as a collection name prefix. The suffix fingerprints the prepared passages and provenance, chunking and preprocessing formats, embedding input format, and resolved model commit or local model files. Matching inputs reuse a collection. A changed corpus selection or chunk size picks a different collection.
+- `chunk_strategy` selects `fixed` overlapping word windows, `sentence` passages, or `semantic` groups of adjacent sentences. Sentence and semantic chunks stay within paragraphs and sections. All three strategies use `chunk_size` as a word limit. The sentence-based strategies apply word overlap when splitting a sentence that exceeds that limit. Semantic grouping uses the configured embedding model and a cosine similarity threshold of 0.72. [Chunking strategies](src/chunking/strategies.py)
+- The Wikipedia presets use `arrag-eval-wikipedia` as a collection name prefix. The suffix fingerprints the prepared passages and provenance, chunking and preprocessing formats, embedding input format, and resolved model commit or local model files. Changing the corpus, chunking strategy, or chunk size picks a different collection. Existing fixed-strategy runs keep their original fingerprints.
 - If indexing is interrupted, rerun the same experiment with the same inputs. It embeds and uploads only the missing Wikipedia chunks. The runner reports `Wikipedia index ready` after verifying the vector configuration, point IDs, and exact point count in Qdrant.
 - Agentic retrieval can supply more chunks than the other configurations because `top_k` applies per sub-query. The existing ablation compares the end-to-end configurations at their current settings.

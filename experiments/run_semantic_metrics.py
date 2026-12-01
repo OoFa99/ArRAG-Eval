@@ -1,8 +1,7 @@
 """
 Runs the semantic-chunking pipeline and scores every result with the LLM-judge-based RAGEvaluator.
 
-This is a copy of experiments/run_baseline_metrics.py, but it uses SEMANTIC_CONFIG
-from src.config so the pipeline uses semantic chunking instead of fixed-size chunks.
+SEMANTIC_CONFIG selects semantic chunking during Wikipedia index preparation.
 
 Run:
     python experiments/run_semantic_metrics.py

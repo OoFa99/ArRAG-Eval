@@ -1,22 +1,28 @@
 """Select a Qdrant collection for the exact inputs used to build an index."""
 
-from dataclasses import asdict, dataclass
+from __future__ import annotations
+
+from dataclasses import asdict, dataclass, field
 from hashlib import file_digest, sha256
 import json
 import os
 from pathlib import Path
 import re
+from typing import TYPE_CHECKING
 
 from huggingface_hub import hf_hub_download
 from huggingface_hub.errors import EntryNotFoundError
 
 from src.chunking.records import IndexedChunk
+from src.chunking.strategies import CHUNKING_FORMATS
 from src.config import ExperimentConfig
 from src.data.wikipedia_chunks import index_wikipedia, wikipedia_chunks
 
+if TYPE_CHECKING:
+    from sentence_transformers import SentenceTransformer
+
 
 # Bump these identifiers when the corresponding index recipe changes.
-CHUNKING_FORMAT = "section-aware-fixed-words-v1"
 PREPROCESSING_FORMAT = "arabic-normalization-v1"
 EMBEDDING_INPUT_FORMAT = "sentence-transformers-default-prompt-l2-v1"
 
@@ -28,6 +34,7 @@ class WikipediaIndex:
     model_name: str
     model_revision: str | None
     chunks: list[IndexedChunk]
+    encoder: SentenceTransformer | None = field(default=None, repr=False, compare=False)
 
 
 def _canonical_json(value) -> bytes:
@@ -67,9 +74,18 @@ def prepare_wikipedia_index(wiki, config: ExperimentConfig) -> WikipediaIndex:
         revision = _hub_commit(config.embedding_model, config.embedding_revision)
         artifact = {"hub_commit": revision}
 
-    chunks = list(wikipedia_chunks(wiki, chunk_size=config.chunk_size, overlap=config.chunk_overlap))
+    encoder = None
+    if config.chunk_strategy == "semantic":
+        from sentence_transformers import SentenceTransformer
+
+        encoder = SentenceTransformer(config.embedding_model, revision=revision)
+
+    chunks = list(wikipedia_chunks(
+        wiki, chunk_size=config.chunk_size, overlap=config.chunk_overlap,
+        strategy=config.chunk_strategy, encoder=encoder,
+    ))
     digest = sha256(_canonical_json({
-        "chunking": CHUNKING_FORMAT,
+        "chunking": CHUNKING_FORMATS[config.chunk_strategy],
         "chunk_size": config.chunk_size,
         "chunk_overlap": config.chunk_overlap,
         "preprocessing": PREPROCESSING_FORMAT,
@@ -83,7 +99,7 @@ def prepare_wikipedia_index(wiki, config: ExperimentConfig) -> WikipediaIndex:
     fingerprint = digest.hexdigest()
     return WikipediaIndex(
         f"{config.qdrant_collection_name}-{fingerprint}", fingerprint,
-        config.embedding_model, revision, chunks,
+        config.embedding_model, revision, chunks, encoder,
     )
 
 
@@ -95,6 +111,7 @@ def open_wikipedia_index(index: WikipediaIndex, config: ExperimentConfig):
         collection_name=index.collection_name,
         model_name=index.model_name,
         model_revision=index.model_revision,
+        encoder=index.encoder,
         url=config.qdrant_url,
         api_key=config.qdrant_api_key or os.getenv("QDRANT_API_KEY"),
     )
