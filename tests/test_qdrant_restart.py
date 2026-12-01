@@ -25,10 +25,16 @@ DISTRACTOR = "أسوان مدينة مصرية"
 
 
 class FixedEmbeddings:
+    max_seq_length = 512
+    prompts = {}
+
     def get_embedding_dimension(self):
         return 2
 
-    def encode(self, texts, *, normalize_embeddings):
+    def tokenizer(self, texts, *, add_special_tokens, truncation, verbose):
+        return {"input_ids": [[0] * (len(text.split()) + 2) for text in texts]}
+
+    def encode(self, texts, *, normalize_embeddings, prompt=""):
         vectors = {
             QUERY: [1.0, 0.0],
             CAPITAL: [1.0, 0.0],
@@ -48,6 +54,7 @@ def open_store(tmp_path, monkeypatch):
 
     monkeypatch.setattr(qdrant_store, "QdrantClient", open_qdrant)
     monkeypatch.setattr(qdrant_store, "SentenceTransformer", lambda model_name, **kwargs: FixedEmbeddings())
+    monkeypatch.setattr("sentence_transformers.SentenceTransformer", lambda model_name, **kwargs: FixedEmbeddings())
     monkeypatch.setattr(qdrant_store, "BM25_SCROLL_PAGE_SIZE", 2, raising=False)
     return qdrant_store.VectorStoreQdrant
 

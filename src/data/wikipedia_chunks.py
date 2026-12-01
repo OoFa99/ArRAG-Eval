@@ -4,8 +4,9 @@ from collections.abc import Iterator
 import re
 
 from src.chunking.records import IndexedChunk
-from src.chunking.strategies import CHUNKING_FORMATS, chunk_spans, validate_chunk_window
+from src.chunking.strategies import CHUNKING_FORMATS, chunk_spans, fit_embedding_spans, validate_chunk_window
 from src.data.preprocessing import preprocess_text
+from src.retrieval.embedding_inputs import EmbeddingInputs
 
 
 _HEADING = re.compile(
@@ -25,12 +26,15 @@ def _sections(text: str) -> Iterator[tuple[int, int, str | None]]:
     yield start, len(text), section
 
 
-def wikipedia_chunks(wiki, *, chunk_size: int, overlap: int, strategy: str = "fixed", encoder=None) -> Iterator[IndexedChunk]:
+def wikipedia_chunks(
+    wiki, *, chunk_size: int, overlap: int, strategy: str = "fixed", encoder=None,
+    embedding_inputs: EmbeddingInputs | None = None,
+) -> Iterator[IndexedChunk]:
     """Split raw article text, then normalize each passage for retrieval."""
     validate_chunk_window(chunk_size, overlap)
     if strategy not in CHUNKING_FORMATS:
         raise ValueError(f"Unknown chunk strategy: {strategy!r}")
-    if strategy == "semantic" and encoder is None:
+    if strategy == "semantic" and encoder is None and embedding_inputs is None:
         raise ValueError("Semantic chunking requires an embedding encoder")
 
     snapshot = getattr(getattr(wiki, "info", None), "config_name", None)
@@ -50,18 +54,25 @@ def wikipedia_chunks(wiki, *, chunk_size: int, overlap: int, strategy: str = "fi
             for start, end in chunk_spans(
                 text, section_start, section_end,
                 strategy=strategy, chunk_size=chunk_size, overlap=overlap, encoder=encoder,
+                embedding_inputs=embedding_inputs,
             ):
-                original = text[start:end]
-                normalized = preprocess_text(original)
-                if normalized:
+                if embedding_inputs is None:
+                    passages = [(start, end, preprocess_text(text[start:end]))]
+                else:
+                    passages = fit_embedding_spans(
+                        text, start, end, embedding_inputs, "document", normalize=preprocess_text,
+                    )
+                for left, right, normalized in passages:
+                    if not normalized:
+                        continue
                     yield IndexedChunk(
                         document_id, chunk_index, normalized,
                         {
                             **article_metadata,
                             "section": section,
-                            "start_char": start,
-                            "end_char": end,
-                            "original_text": original,
+                            "start_char": left,
+                            "end_char": right,
+                            "original_text": text[left:right],
                         },
                     )
                     chunk_index += 1

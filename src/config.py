@@ -57,6 +57,9 @@ class ExperimentConfig(BaseModel):
         default=None,
         description="Optional Hugging Face embedding model branch, tag, or commit"
     )
+    embedding_query_prompt: str | None = Field(default=None, description="Override the model's query prompt")
+    embedding_passage_prompt: str | None = Field(default=None, description="Override the model's passage prompt")
+    embedding_max_tokens: int | None = Field(default=None, gt=0, description="Optional embedding token limit override")
     
     vector_store_type: Literal["qdrant", "chroma"] = Field(
         default="qdrant",

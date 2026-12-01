@@ -5,6 +5,8 @@ from typing import List
 
 import numpy as np
 
+from src.retrieval.embedding_inputs import EmbeddingInputs, EmbeddingRole
+
 
 CHUNKING_FORMATS = {
     "fixed": "section-aware-fixed-words-v1",
@@ -44,19 +46,50 @@ def _sentence_spans(text: str, start: int, end: int, chunk_size: int, overlap: i
         start = boundary
 
 
-def _adjacent_similarities(sentences: list[str], encoder) -> Iterator[float]:
-    embeddings = encoder.encode(sentences, normalize_embeddings=True)
+def fit_embedding_spans(
+    text: str, start: int, end: int, inputs: EmbeddingInputs, role: EmbeddingRole, *, normalize=None,
+) -> Iterator[tuple[int, int, str]]:
+    """Split oversized inputs at source boundaries and measure each piece again."""
+    raw = text[start:end]
+    original = raw.strip()
+    start += len(raw) - len(raw.lstrip())
+    end = start + len(original)
+    prepared = normalize(original) if normalize is not None else original
+    if not prepared:
+        return
+    if inputs.count_tokens([prepared], role)[0] <= inputs.max_tokens:
+        yield start, end, prepared
+        return
+    if end - start == 1:
+        raise ValueError(f"A single character and the embedding prompt exceed the {inputs.max_tokens}-token limit.")
+
+    middle = (start + end) // 2
+    sentence_ends = (match.end() for match in _SENTENCE_END.finditer(text, start, end) if match.end() < end)
+    split = min(sentence_ends, key=lambda offset: abs(offset - middle), default=None)
+    if split is None:
+        word_ends = (match.end() for match in _WORD.finditer(text, start, end) if match.end() < end)
+        split = min(word_ends, key=lambda offset: abs(offset - middle), default=middle)
+
+    yield from fit_embedding_spans(text, start, split, inputs, role, normalize=normalize)
+    yield from fit_embedding_spans(text, split, end, inputs, role, normalize=normalize)
+
+
+def _adjacent_similarities(embeddings) -> Iterator[float]:
     for first, second in zip(embeddings[:-1], embeddings[1:]):
         yield float(np.dot(first, second))
 
 
-def _semantic_spans(text: str, sentences: list[Span], chunk_size: int, encoder) -> Iterator[Span]:
+def _semantic_spans(text: str, sentences: list[Span], chunk_size: int, encoder, embedding_inputs) -> Iterator[Span]:
     if len(sentences) < 2:
         yield from sentences
         return
 
     fragments = [text[start:end] for start, end in sentences]
-    similarities = _adjacent_similarities(fragments, encoder)
+    embeddings = (
+        embedding_inputs.encode(fragments, "query") if embedding_inputs is not None
+        else encoder.encode(fragments, normalize_embeddings=True)
+    )
+    similarities = _adjacent_similarities(embeddings)
     start, end = sentences[0]
     word_count = len(fragments[0].split())
     for (next_start, next_end), fragment, similarity in zip(sentences[1:], fragments[1:], similarities, strict=True):
@@ -75,6 +108,7 @@ def _semantic_spans(text: str, sentences: list[Span], chunk_size: int, encoder) 
 
 def chunk_spans(
     text: str, start: int, end: int, *, strategy: str, chunk_size: int, overlap: int, encoder=None,
+    embedding_inputs: EmbeddingInputs | None = None,
 ) -> Iterator[Span]:
     """Split a section into source spans with the selected, validated chunk recipe."""
     if strategy == "fixed":
@@ -88,7 +122,12 @@ def chunk_spans(
         if strategy == "sentence":
             yield from sentences
         else:
-            yield from _semantic_spans(text, list(sentences), chunk_size, encoder)
+            if embedding_inputs is not None:
+                sentences = (
+                    (left, right) for a, b in sentences
+                    for left, right, _ in fit_embedding_spans(text, a, b, embedding_inputs, "query")
+                )
+            yield from _semantic_spans(text, list(sentences), chunk_size, encoder, embedding_inputs)
         start = next_start
 
 # ========================= STRATEGY A =========================
@@ -146,7 +185,8 @@ def chunk_semantic(text: str,
     chunks = []
     start = 0
     
-    for i, similarity in enumerate(_adjacent_similarities(sentences, embedding_model), start=1):
+    embeddings = embedding_model.encode(sentences, normalize_embeddings=True)
+    for i, similarity in enumerate(_adjacent_similarities(embeddings), start=1):
         if similarity < similarity_threshold:
             # Big semantic shift → create chunk
             chunk_text = ' '.join(sentences[start:i])

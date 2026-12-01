@@ -36,6 +36,7 @@ from rank_bm25 import BM25Okapi
 import uuid
 
 from src.chunking.records import IndexedChunk
+from src.retrieval.embedding_inputs import EmbeddingInputs, EmbeddingRole
 
 logger = logging.getLogger(__name__)
 BM25_SCROLL_PAGE_SIZE = 1_000
@@ -96,7 +97,8 @@ class VectorStoreQdrant:
                  prefer_grpc: bool = False,
                  *,
                  model_revision: str | None = None,
-                 encoder: SentenceTransformer | None = None):
+                 encoder: SentenceTransformer | None = None,
+                 embedding_inputs: EmbeddingInputs | None = None):
         """
         Initialize Qdrant vector store.
         
@@ -112,6 +114,7 @@ class VectorStoreQdrant:
             prefer_grpc (bool): Use gRPC instead of REST (faster but needs Docker config)
             model_revision (str | None): Hugging Face commit to load for the embedding model
             encoder (SentenceTransformer | None): Embedding model already loaded for indexing
+            embedding_inputs (EmbeddingInputs | None): Prepared model and its input settings
         
         Raises:
             ConnectionError: If Qdrant is unreachable
@@ -151,11 +154,14 @@ class VectorStoreQdrant:
             ...     api_key=os.getenv("QDRANT_API_KEY")
             ... )
         """
+        if embedding_inputs is not None:
+            encoder = embedding_inputs.model
         if encoder is None:
             print(f"Loading embedding model: {model_name}...")
             model_options = {"revision": model_revision} if model_revision is not None else {}
             encoder = SentenceTransformer(model_name, **model_options)
         self.model = encoder
+        self.embedding_inputs = embedding_inputs
         self.embedding_dim = self.model.get_embedding_dimension()
         self.model_name = model_name
         
@@ -341,7 +347,7 @@ class VectorStoreQdrant:
         print(f"Adding {len(chunks)} chunks")
         for start in range(0, len(chunks), UPSERT_BATCH_SIZE):
             batch = chunks[start:start + UPSERT_BATCH_SIZE]
-            embeddings = self.model.encode([chunk.text for chunk in batch], normalize_embeddings=True)
+            embeddings = self._encode([chunk.text for chunk in batch], "document")
             points = [
                 PointStruct(
                     id=_point_id(chunk),
@@ -357,6 +363,11 @@ class VectorStoreQdrant:
                 for chunk, embedding in zip(batch, embeddings, strict=True)
             ]
             self.client.upsert(collection_name=self.collection_name, points=points, wait=True)
+
+    def _encode(self, texts: list[str], role: EmbeddingRole):
+        if self.embedding_inputs is not None:
+            return self.embedding_inputs.encode(texts, role)
+        return self.model.encode(texts, normalize_embeddings=True)
     
     def _tokenize_arabic(self, text: str) -> List[str]:
         """
@@ -406,7 +417,7 @@ class VectorStoreQdrant:
             ...     print(f"{r['score']:.3f}: {r['text'][:50]}...")
         """
         # Embed query
-        query_vector = self.model.encode([query_text], normalize_embeddings=True)[0].tolist()
+        query_vector = self._encode([query_text], "query")[0].tolist()
         
         # Search in Qdrant
         search_results = self.client.query_points(
@@ -611,7 +622,8 @@ def create_qdrant_store(collection_name: str = "arrag-eval",
                        api_key: Optional[str] = None,
                        *,
                        model_revision: str | None = None,
-                       encoder: SentenceTransformer | None = None) -> VectorStoreQdrant:
+                       encoder: SentenceTransformer | None = None,
+                       embedding_inputs: EmbeddingInputs | None = None) -> VectorStoreQdrant:
     """
     Convenience function to create a Qdrant store.
     
@@ -623,6 +635,7 @@ def create_qdrant_store(collection_name: str = "arrag-eval",
         api_key: API key for cloud Qdrant
         model_revision: Hugging Face commit to load for the embedding model
         encoder: Embedding model already loaded for indexing
+        embedding_inputs: Prepared model and its input settings
     
     Returns:
         VectorStoreQdrant instance
@@ -648,6 +661,7 @@ def create_qdrant_store(collection_name: str = "arrag-eval",
         api_key=api_key,
         model_revision=model_revision,
         encoder=encoder,
+        embedding_inputs=embedding_inputs,
     )
 
 

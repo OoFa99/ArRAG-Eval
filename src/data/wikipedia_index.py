@@ -8,7 +8,6 @@ import json
 import os
 from pathlib import Path
 import re
-from typing import TYPE_CHECKING
 
 from huggingface_hub import hf_hub_download
 from huggingface_hub.errors import EntryNotFoundError
@@ -17,14 +16,12 @@ from src.chunking.records import IndexedChunk
 from src.chunking.strategies import CHUNKING_FORMATS
 from src.config import ExperimentConfig
 from src.data.wikipedia_chunks import index_wikipedia, wikipedia_chunks
-
-if TYPE_CHECKING:
-    from sentence_transformers import SentenceTransformer
+from src.retrieval.embedding_inputs import EmbeddingInputs
 
 
 # Bump these identifiers when the corresponding index recipe changes.
 PREPROCESSING_FORMAT = "arabic-normalization-v1"
-EMBEDDING_INPUT_FORMAT = "sentence-transformers-default-prompt-l2-v1"
+EMBEDDING_INPUT_FORMAT = "sentence-transformers-role-prompts-token-budget-l2-v2"
 
 
 @dataclass(frozen=True)
@@ -34,7 +31,7 @@ class WikipediaIndex:
     model_name: str
     model_revision: str | None
     chunks: list[IndexedChunk]
-    encoder: SentenceTransformer | None = field(default=None, repr=False, compare=False)
+    embedding_inputs: EmbeddingInputs = field(repr=False)
 
 
 def _canonical_json(value) -> bytes:
@@ -74,15 +71,18 @@ def prepare_wikipedia_index(wiki, config: ExperimentConfig) -> WikipediaIndex:
         revision = _hub_commit(config.embedding_model, config.embedding_revision)
         artifact = {"hub_commit": revision}
 
-    encoder = None
-    if config.chunk_strategy == "semantic":
-        from sentence_transformers import SentenceTransformer
+    from sentence_transformers import SentenceTransformer
 
-        encoder = SentenceTransformer(config.embedding_model, revision=revision)
+    encoder = SentenceTransformer(config.embedding_model, revision=revision)
+    embedding_inputs = EmbeddingInputs.resolve(
+        encoder, config.embedding_model,
+        query_prompt=config.embedding_query_prompt, passage_prompt=config.embedding_passage_prompt,
+        max_tokens=config.embedding_max_tokens,
+    )
 
     chunks = list(wikipedia_chunks(
         wiki, chunk_size=config.chunk_size, overlap=config.chunk_overlap,
-        strategy=config.chunk_strategy, encoder=encoder,
+        strategy=config.chunk_strategy, embedding_inputs=embedding_inputs,
     ))
     digest = sha256(_canonical_json({
         "chunking": CHUNKING_FORMATS[config.chunk_strategy],
@@ -91,7 +91,12 @@ def prepare_wikipedia_index(wiki, config: ExperimentConfig) -> WikipediaIndex:
         "preprocessing": PREPROCESSING_FORMAT,
         "embedding_model": config.embedding_model,
         "embedding_artifact": artifact,
-        "embedding_input": EMBEDDING_INPUT_FORMAT,
+        "embedding_input": {
+            "format": EMBEDDING_INPUT_FORMAT,
+            "query_prompt": embedding_inputs.query_prompt,
+            "passage_prompt": embedding_inputs.passage_prompt,
+            "max_tokens": embedding_inputs.max_tokens,
+        },
     }))
     for chunk in chunks:
         digest.update(_canonical_json(asdict(chunk)))
@@ -99,7 +104,7 @@ def prepare_wikipedia_index(wiki, config: ExperimentConfig) -> WikipediaIndex:
     fingerprint = digest.hexdigest()
     return WikipediaIndex(
         f"{config.qdrant_collection_name}-{fingerprint}", fingerprint,
-        config.embedding_model, revision, chunks, encoder,
+        config.embedding_model, revision, chunks, embedding_inputs,
     )
 
 
@@ -111,7 +116,7 @@ def open_wikipedia_index(index: WikipediaIndex, config: ExperimentConfig):
         collection_name=index.collection_name,
         model_name=index.model_name,
         model_revision=index.model_revision,
-        encoder=index.encoder,
+        embedding_inputs=index.embedding_inputs,
         url=config.qdrant_url,
         api_key=config.qdrant_api_key or os.getenv("QDRANT_API_KEY"),
     )

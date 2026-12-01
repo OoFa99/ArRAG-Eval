@@ -68,7 +68,7 @@ Add regression tests alongside each correctness fix below.
 
 ## 3. Rerun the baseline
 
-- [ ] Apply the multilingual E5 model's `query:` and `passage:` formats and rebuild the index. Measure chunks with the embedding tokenizer and enforce its 512-token limit, leaving space for prefixes and special tokens. [E5 model card](https://huggingface.co/intfloat/multilingual-e5-small)
+- [x] Use model-declared prompts and token limits for retrieval, with configurable overrides and E5 defaults. Split oversized passages while preserving offsets, and include the resolved settings in the fingerprint so the next run builds a compatible index. [Embedding inputs](src/retrieval/embedding_inputs.py) · [E5 model card](https://huggingface.co/intfloat/multilingual-e5-small)
 - [ ] Run BM25-only, dense, and hybrid on identical question IDs, corpus, model settings, and final context budgets. Add no-retrieval and gold-evidence runs to locate the quality gap between retrieval and generation.
 - [ ] Compare normalization for corpus and query tokens, and exclude candidates with no lexical match before RRF. Deduplicate by canonical ID and detect exact duplicates and overlapping passages. Record candidate depths, final chunk counts, and prompt token counts.
 - [ ] Log a shared comparison ID in MLflow. Save Git revision, dataset and index fingerprints, exact question IDs, effective config, model revisions, decoding settings, prompt and metric versions, latency, model calls, tokens, and failure counts. Exclude API keys and other credentials.
