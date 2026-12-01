@@ -88,7 +88,7 @@ Add regression tests alongside each correctness fix below.
 
 ### Agentic retrieval and generation
 
-- [ ] Fix Ollama host and model propagation for decomposition, sufficiency, generation, and judging. Check these settings at each call site or inject one configured client. [Decomposer](src/agent/decomposer.py) · [Pipeline](src/agent/pipeline.py)
+- [x] Use the configured Ollama host and model for decomposition, sufficiency checks, generation, and judge requests. Verified all four with a custom endpoint and model. [Ollama configuration tests](tests/test_ollama_configuration.py)
 - [ ] Evaluate decomposition independently. Use labeled Arabic queries to test the complexity heuristic, replace broad substring checks such as any occurrence of `و`, and cap, deduplicate, and validate sub-queries. Compare retaining the original query with decomposition alone.
 - [ ] Treat decomposition-only and retry-enabled retrieval as separate configurations. Wire a bounded conditional retry that queries for missing evidence, merges unique results, stops when evidence stops improving, and records actual retrieval calls.
 - [ ] Enforce a final prompt token budget. Reserve prompt and answer space, prioritize complementary evidence, and log the chunks supplied to the model. Compare configurations under equal budgets and report native-budget results separately.

@@ -50,6 +50,8 @@ The default Windows setup was verified with CPU PyTorch. The [optional GPU setup
 
 Run Qdrant at `http://localhost:6333`. In a separate terminal, start Ollama at `http://localhost:11434` if it is not running, then pull the default generation and judge model with `ollama pull qwen3:4b`.
 
+The experiment config’s `ollama_host` and `llm_model` settings are used for query decomposition, context sufficiency checks, answer generation, and judge requests.
+
 ```powershell
 docker run -p 6333:6333 qdrant/qdrant:latest
 ```

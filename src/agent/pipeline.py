@@ -89,6 +89,7 @@ def decompose_node(state: PipelineState, config: ExperimentConfig) -> PipelineSt
         query=question,
         language=config.language,
         model=config.llm_model,
+        host=config.ollama_host,
         auto_detect=True  # Auto-detect simple vs. complex
     )
     
@@ -207,6 +208,7 @@ Respond in JSON format. "missing_info" must be ONE short sentence (15 words or f
         parsed = generate_json(
             prompt=sufficiency_prompt,
             model=config.llm_model,
+            host=config.ollama_host,
             max_tokens=350,
             temperature=0.1,
         )
@@ -277,6 +279,7 @@ Answer:"""
         answer = generate_text(
             prompt=generation_prompt,
             model=config.llm_model,
+            host=config.ollama_host,
             max_tokens=500,
             temperature=0.7,
         ).strip()

@@ -87,7 +87,7 @@ class QueryDecomposer:
     Decomposes complex questions into atomic sub-queries using a local Ollama LLM.
     
     Example:
-        >>> decomposer = QueryDecomposer(api_key="sk-...", language="ar")
+        >>> decomposer = QueryDecomposer(language="ar")
         >>> question = "ما هي السياسات التي أثرت على البطالة في مصر بعد 2011؟"
         >>> sub_queries = decomposer.decompose(question)
         >>> print(sub_queries)
@@ -256,7 +256,9 @@ Respond with ONLY valid JSON:
 def decompose_query(query: str, 
                     language: str = "ar",
                     model: str = DEFAULT_MODEL,
-                    auto_detect: bool = True) -> List[str]:
+                    auto_detect: bool = True,
+                    *,
+                    host: Optional[str] = None) -> List[str]:
     """
     Decompose a single query without creating a QueryDecomposer instance.
     
@@ -265,6 +267,7 @@ def decompose_query(query: str,
         language (str): "ar" or "en"
         model (str): Ollama model tag to use. Defaults to "qwen3:4b"
         auto_detect (bool): Whether to auto-detect complexity
+        host (Optional[str]): Ollama server URL. Uses the local default if omitted.
     
     Returns:
         List[str]: Sub-queries
@@ -272,5 +275,5 @@ def decompose_query(query: str,
     Example:
         >>> sub_queries = decompose_query("ما هي أنواع الذكاء الاصطناعي؟")
     """
-    decomposer = QueryDecomposer(language=language)
+    decomposer = QueryDecomposer(model=model, host=host, language=language)
     return decomposer.decompose(query, auto_detect=auto_detect)
