@@ -1,15 +1,15 @@
 # ArRAG-Eval on LinkedIn
 
-Start with the project and its first results, then follow the engineering work that made the pipeline easier to verify. Each post should give a reader enough context to follow it on its own.
+Publish the project introduction first, then follow it with the findings and engineering changes. Use each draft’s heading as the opening line. Paste the text as plain text and put the destination URL next to the final link label.
 
 | Post | Draft | Status |
 | --- | --- | --- |
-| 1 | [Why I built ArRAG-Eval](01-why-i-built-arrag-eval.md) | Ready for review |
-| 2 | [What the first Arabic retrieval comparison showed](02-first-retrieval-comparison.md) | Ready for review |
-| 3 | [Getting Arabic RAG running on my laptop](03-local-setup-and-gpu.md) | Ready for review |
-| 4 | [What I test before trusting the pipeline](04-testing-the-pipeline.md) | Ready for review |
-| 5 | [How a restart changed hybrid search results](05-hybrid-retrieval-restart.md) | Ready for review |
+| 1 | [Can an Arabic RAG system find the passage it needs?](01-why-i-built-arrag-eval.md) | Ready for review |
+| 2 | [My first Arabic RAG comparison sent me back to the dataset](02-first-retrieval-comparison.md) | Ready for review |
+| 3 | [What it took to run Arabic embeddings on a 4 GB GPU](03-local-setup-and-gpu.md) | Ready for review |
+| 4 | [If search returns A, A, B, what is Recall@2?](04-testing-the-pipeline.md) | Ready for review |
+| 5 | [Hybrid search returned five results from three passages](05-hybrid-retrieval-restart.md) | Ready for review |
 
-Add a draft when an update has a result, an unexpected finding, or a design decision worth explaining. Record the outcome and the evidence behind it, then add the post to the index.
+For future posts, lead with one concrete question, result, or decision from the work. Explain what you found and what a reader can take from it. Give the scope of any experiment and link to the evidence when it’s available. Keep each post to 120 words or fewer, counting the opening line and link label. [LinkedIn’s guide to sharing your expertise](https://www.linkedin.com/help/linkedin/answer/a7134086)
 
-Project references for fact-checking. [README](../README.md) · [Ablation table](../ablation_table.md) · [Project TODO](../TODO.md) · [GitHub](https://github.com/OoFa99/ArRAG-Eval)
+Project references for fact-checking. [README](../README.md) · [Historical ablation report](../reports/ablation_table.md) · [Project TODO](../TODO.md) · [GitHub](https://github.com/OoFa99/ArRAG-Eval)

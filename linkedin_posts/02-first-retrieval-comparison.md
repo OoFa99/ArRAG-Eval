@@ -1,17 +1,9 @@
-# What the first Arabic retrieval comparison showed
+# My first Arabic RAG comparison sent me back to the dataset
 
-In my first comparison of ArRAG-Eval’s retrieval modes, dense retrieval scored higher on context precision and answer relevance. Hybrid retrieval with query decomposition scored slightly higher on faithfulness.
+I compared three retrieval configurations on the same 20 Arabic questions. Dense search led on context precision and answer relevance. Hybrid search with query decomposition led slightly on faithfulness and sometimes returned more passages.
 
-I ran three configurations on the same 20 Arabic questions. Here are the scores in order of context precision, faithfulness, and answer relevance.
+Checking the source titles changed how I read those scores. The 20 questions came from three article titles. Only one matched a title in the first 500 cached Wikipedia articles. Other articles could still contain the evidence.
 
-- Dense retrieval — **0.374 / 0.580 / 0.812**
-- Hybrid retrieval — **0.362 / 0.516 / 0.799**
-- Hybrid with query decomposition — **0.316 / 0.594 / 0.797**
+My next benchmark check is to trace each question to a passage that supports the answer. That gives me a better basis for comparing the retrievers. I also want a fixed context budget across configurations.
 
-Faithfulness here measures how much of the generated answer an LLM judge found supported by the retrieved text. The decomposition variant also returned more passages for some questions, so it sometimes gave the generator more context to work with.
-
-The bigger finding came when I looked at the data. Those 20 questions came from just three source article titles. Only one matched a title in the first 500 cached Arabic Wikipedia rows. Other articles may still contain relevant evidence, so I need a passage-level check to know what was actually available.
-
-I’m treating these scores as observations from a small run. Before drawing conclusions about which retriever works best, I want to verify that the collection contains the evidence, use a more varied set of questions, and give every configuration the same context budget.
-
-[Saved ablation results](https://github.com/OoFa99/ArRAG-Eval/blob/main/ablation_table.md)
+[Saved ablation results](https://github.com/OoFa99/ArRAG-Eval/blob/main/reports/ablation_table.md)

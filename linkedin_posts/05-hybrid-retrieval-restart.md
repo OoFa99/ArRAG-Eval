@@ -1,11 +1,9 @@
-# How a restart changed hybrid search results
+# Hybrid search returned five results from three passages
 
-I gave ArRAG-Eval three passages and asked it to search for Cairo. After I reopened the Qdrant collection, hybrid search returned five ranked entries from those same three passages.
+I searched for Cairo after reopening a Qdrant collection in ArRAG-Eval. The same passage could appear twice because dense search used the saved chunk ID and BM25 used Qdrant’s point ID after a restart. The ranking code treated those IDs as different passages.
 
-Hybrid search combines a dense ranking from Qdrant with a keyword ranking from BM25. When a passage appears in both lists, reciprocal rank fusion combines its contributions. That depends on both retrievers giving the passage the same ID.
+When both searches find a passage, its combined score should reflect both rankings. I made both searches use the same chunk ID, rebuilt BM25 from every page, and gave tied results a consistent order.
 
-The bug was in how I rebuilt BM25. Dense search returned the chunk ID saved in the payload. After a reload, BM25 returned Qdrant’s internal point ID for the same text. Fusion treated them as separate passages. In the test, the top passage’s score dropped from **0.03252 to 0.01639** after reopening.
+I reran the three-passage test with fixed embeddings. The top result now scores 0.03279 before and after reopening. The test also checks that all three results keep the same order and scores.
 
-I fixed the ID mismatch, made the rebuild follow every page from Qdrant, and gave BM25 ties a consistent order. Then I reran the same three-passage fixture with fixed embeddings. The top result scored **0.03279** both times, and all three passages came back in exactly the same order with the same scores.
-
-That gave me a regression test I can run offline. It checks that the same passages keep their identity, rank, and score when the collection is reopened.
+[Restart regression test](https://github.com/OoFa99/ArRAG-Eval/blob/main/tests/test_qdrant_restart.py)
