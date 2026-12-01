@@ -25,6 +25,7 @@ Setup (Docker):
 from collections.abc import Iterable
 from itertools import chain
 import logging
+import re
 from typing import List, Dict, Any, Optional
 from grpc import RpcError, StatusCode
 from httpx import TransportError
@@ -36,11 +37,13 @@ from rank_bm25 import BM25Okapi
 import uuid
 
 from src.chunking.records import IndexedChunk
+from src.data.preprocessing import normalize_arabic_characters, remove_diacritics
 from src.retrieval.embedding_inputs import EmbeddingInputs, EmbeddingRole
 
 logger = logging.getLogger(__name__)
 BM25_SCROLL_PAGE_SIZE = 1_000
 UPSERT_BATCH_SIZE = 100
+_BM25_WORD = re.compile(r"[^\W_]+")
 
 
 def _chunk_id(point_id: int | str, payload: dict[str, Any]) -> str:
@@ -370,26 +373,9 @@ class VectorStoreQdrant:
         return self.model.encode(texts, normalize_embeddings=True)
     
     def _tokenize_arabic(self, text: str) -> List[str]:
-        """
-        Tokenize text (Arabic and English).
-        
-        Simple but effective:
-          - Lowercase
-          - Remove newlines/tabs
-          - Split on whitespace
-        
-        Args:
-            text (str): Input text
-        
-        Returns:
-            List[str]: Tokens
-        
-        Example:
-            >>> tokens = store._tokenize_arabic("مرحبا بك")
-            ['مرحبا', 'بك']
-        """
-        tokens = text.lower().replace('\n', ' ').replace('\t', ' ').split()
-        return tokens
+        """Normalize Arabic spelling and use punctuation as token boundaries."""
+        normalized = normalize_arabic_characters(remove_diacritics(text))
+        return _BM25_WORD.findall(normalized.casefold())
     
     def query(self, query_text: str, top_k: int = 5) -> List[Dict[str, Any]]:
         """
@@ -481,22 +467,28 @@ class VectorStoreQdrant:
             logger.warning("BM25 not initialized")
             return []
         
-        # Tokenize and score
-        tokenized_query = self._tokenize_arabic(query_text)
-        scores = self.bm25.get_scores(tokenized_query)
-        
-        # Get top-k
-        top_indices = sorted(range(len(scores)), key=lambda i: scores[i], reverse=True)[:top_k]
+        tokens = [token for token in self._tokenize_arabic(query_text) if token in self.bm25.idf]
+        if not tokens:
+            return []
+
+        # A real keyword match can have a zero or negative BM25 score.
+        terms = set(tokens)
+        candidates = [
+            i for i, frequencies in enumerate(self.bm25.doc_freqs)
+            if any(term in frequencies for term in terms)
+        ]
+        scores = self.bm25.get_batch_scores(tokens, candidates)
+        ranked = sorted(zip(candidates, scores, strict=True), key=lambda match: match[1], reverse=True)[:top_k]
         
         return [
             {
                 "id": self.corpus_ids[i],
-                "score": float(scores[i]),
+                "score": float(score),
                 "text": self.corpus[i],
                 "source": "bm25",
                 **_provenance_fields(self._chunk_provenance.get(self.corpus_ids[i])),
             }
-            for i in top_indices
+            for i, score in ranked
         ]
     
     def hybrid_query(self, query_text: str, top_k: int = 10, k: int = 60) -> List[Dict[str, Any]]:

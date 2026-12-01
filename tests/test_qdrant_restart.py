@@ -82,7 +82,39 @@ def test_hybrid_rankings_survive_restart_and_load_all_pages(open_store):
     assert [result["id"] for result in hybrid] == [
         "a-capital_chunk_0", "z-city_chunk_0", "b-aswan_chunk_0"
     ]
-    assert [result["score"] for result in hybrid] == pytest.approx([2 / 61, 2 / 62, 2 / 63])
+    assert [result["id"] for result in sparse] == ["a-capital_chunk_0", "z-city_chunk_0"]
+    assert [result["score"] for result in hybrid] == pytest.approx([2 / 61, 2 / 62, 1 / 63])
+
+
+def test_bm25_normalizes_arabic_queries_and_passages_and_keeps_zero_score_matches(open_store):
+    before = open_store()
+    with closing(before.client) as client:
+        client.upsert(before.collection_name, [
+            PointStruct(id=1, vector=[0.0, 1.0], payload={"text": "أَسوان، مدينة مصرية"}),
+            PointStruct(id=2, vector=[1.0, 0.0], payload={"text": CAPITAL}),
+        ])
+
+    after = open_store()
+    with closing(after.client):
+        for query in ("أَسوان؟", "اسوان"):
+            matches = after.bm25_query(query, top_k=5)
+            assert [match["id"] for match in matches] == ["1"]
+            assert matches[0]["score"] == 0.0
+            assert matches[0]["text"] == "أَسوان، مدينة مصرية"
+
+
+def test_hybrid_uses_only_dense_ranking_when_no_keywords_match(open_store, monkeypatch):
+    store = open_store()
+    with closing(store.client):
+        store.add_documents([CAPITAL], "cairo")
+        store.add_documents([DISTRACTOR], "aswan")
+        dense = Mock(return_value=[{"id": "cairo_chunk_0", "text": CAPITAL, "score": 0.8}])
+        monkeypatch.setattr(store, "query", dense)
+
+        assert store.bm25_query("الفيوم؟") == []
+        assert store.bm25_query(" ؟! ") == []
+        assert store.hybrid_query("الفيوم؟") == [{"id": "cairo_chunk_0", "text": CAPITAL, "score": 1 / 61}]
+        dense.assert_called_once_with("الفيوم؟", top_k=20)
 
 
 def test_store_creates_only_a_missing_collection(open_store, monkeypatch):
