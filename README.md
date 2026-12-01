@@ -54,7 +54,9 @@ Run Qdrant at `http://localhost:6333`. In a separate terminal, start Ollama at `
 docker run -p 6333:6333 qdrant/qdrant:latest
 ```
 
-The first run may download datasets and the embedding model. With the commands below run from the repository root, the corpus loader looks under the literal relative directory `./~/arrag-eval/data`.
+The first run may download the embedding model and any missing datasets. The corpus loader defaults to `data_store/` in the repository, with `arcd/` and `wiki_ar/` subdirectories. Set `ARRAG_DATA_DIR` in your shell or project `.env` to choose a different cache. An absolute path is used as given. A relative path is resolved from the repository root.
+
+With the default setting, the loader checks `./~/arrag-eval/data/` for each dataset that is missing from `data_store/`. The `~` here is the literal folder inside the repository. To migrate an old cache, copy each dataset directory into `data_store/` if its destination is absent, then run the startup check before removing the old copy. New downloads go into `data_store/`, or into `ARRAG_DATA_DIR` when it is set.
 
 Run `uv run --locked python -m scripts.check_startup` before starting an experiment. With an activated pip environment, use `python -m scripts.check_startup`.
 

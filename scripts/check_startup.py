@@ -4,7 +4,6 @@ import argparse
 from collections.abc import Iterator
 from contextlib import closing
 import os
-from pathlib import Path
 import re
 from typing import Literal, NamedTuple
 
@@ -15,7 +14,7 @@ from qdrant_client.http.exceptions import UnexpectedResponse
 from qdrant_client.http.models import Distance, VectorParams
 
 from src.config import BASELINE_CONFIG, ExperimentConfig
-from src.data.corpus_download import ARCD_CACHE_NAME, DATA_PATH, WIKIPEDIA_CACHE_NAME
+from src.data.corpus_download import ARCD_CACHE_NAME, WIKIPEDIA_CACHE_NAME, dataset_cache_path
 
 
 REQUEST_TIMEOUT = 3
@@ -114,7 +113,7 @@ def check_qdrant(config: ExperimentConfig, *, discover: bool = False) -> Iterato
         yield Check("OK", "Qdrant collection", f"{name} has {dimension} dimensions with Cosine distance.")
 
 
-def check_dataset_cache(root: Path) -> Iterator[Check]:
+def check_dataset_cache() -> Iterator[Check]:
     for label, folder, required_files in (
         (
             "ARCD cache", ARCD_CACHE_NAME,
@@ -122,7 +121,7 @@ def check_dataset_cache(root: Path) -> Iterator[Check]:
         ),
         ("Wikipedia cache", WIKIPEDIA_CACHE_NAME, ("state.json", "dataset_info.json")),
     ):
-        path = (root / folder).resolve()
+        path = dataset_cache_path(folder)
         if not path.exists():
             yield Check("WARN", label, f"{path} is missing. The loader can download it on first use.")
         else:
@@ -145,7 +144,7 @@ def main() -> int:
     for checks in (
         check_ollama(config),
         check_qdrant(config, discover=args.collection is None),
-        check_dataset_cache(Path(DATA_PATH)),
+        check_dataset_cache(),
     ):
         for status, component, detail in checks:
             print(f"[{status}] {component}: {detail}")

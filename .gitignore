@@ -20,6 +20,7 @@ logs/
 
 # Ignore data and model files
 data_store/**
+/~/arrag-eval/data/
 references/**
 mlruns/**
 /outputs/

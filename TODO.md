@@ -47,7 +47,7 @@ Add regression tests alongside each correctness fix below.
 
 ### Dataset and evidence
 
-- [ ] Use one configurable cache directory. Support the existing `data_store/` cache and document how to migrate the literal relative `~/arrag-eval/data` path. [Corpus loader](src/data/corpus_download.py)
+- [x] Default to `data_store/` with an `ARRAG_DATA_DIR` override. Reuse legacy caches per dataset, document migration, and report the same resolved paths in the startup check. [Corpus loader](src/data/corpus_download.py) · [Cache tests](tests/test_corpus_download.py)
 - [ ] Create a versioned manifest containing question IDs, article and passage references, accepted answers and offsets, dataset revisions, corpus IDs, and source licenses. Record actual document and chunk counts.
 - [ ] Resolve ARCD titles and annotated passages to indexed articles and chunks. Use exact or normalized passage matching where available, and review unresolved cases caused by redirects, spelling variants, and article revisions.
 - [ ] Create a controlled set with verified source passages and distractors. Also measure coverage in a broader Arabic Wikipedia corpus. Label unresolved questions so coverage gaps can be distinguished from retrieval misses.

@@ -1,63 +1,69 @@
 import os
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
-# Define local data path
-DATA_PATH = "~/arrag-eval/data"
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
 ARCD_CACHE_NAME = "arcd"
 WIKIPEDIA_CACHE_NAME = "wiki_ar"
 
 
-def load_arcd():
-    """Load ARCD dataset from disk or download and cache it."""
+def dataset_cache_path(cache_name: str) -> Path:
+    """Resolve the cache location used for reads and first-time downloads."""
+    override = os.getenv("ARRAG_DATA_DIR")
+    if override:
+        return (PROJECT_ROOT / Path(override).expanduser() / cache_name).resolve()
+
+    default = PROJECT_ROOT / "data_store" / cache_name
+    legacy = PROJECT_ROOT / "~" / "arrag-eval" / "data" / cache_name
+    if not default.exists() and legacy.exists():
+        return legacy
+    return default
+
+
+def _load_cached_dataset(cache_name: str, dataset_name: str, **options):
     from datasets import load_dataset, load_from_disk
 
-    arcd_path = os.path.join(DATA_PATH, ARCD_CACHE_NAME)
-    
-    if os.path.exists(arcd_path):
-        # Load from disk if already cached
-        return load_from_disk(arcd_path)
-    else:
-        # Download and cache
-        print("Downloading ARCD dataset...")
-        arcd = load_dataset("hsseinmz/arcd")
-        os.makedirs(DATA_PATH, exist_ok=True)
-        arcd.save_to_disk(arcd_path)
-        print("ARCD dataset saved to:", arcd_path)
-        return arcd
+    path = dataset_cache_path(cache_name)
+    if path.exists():
+        return load_from_disk(path)
+
+    print(f"Downloading {dataset_name} to {path}...")
+    dataset = load_dataset(dataset_name, **options)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=path.parent) as temporary:
+        staged = Path(temporary) / cache_name
+        dataset.save_to_disk(staged)
+        try:
+            staged.rename(path)
+        except OSError:
+            if not path.is_dir():
+                raise
+            # A concurrent loader published the dataset while this one was saving it.
+            return load_from_disk(path)
+
+    print(f"Dataset saved to {path}.")
+    return dataset
+
+
+def load_arcd():
+    """Load ARCD from disk or download it to the cache."""
+    return _load_cached_dataset(ARCD_CACHE_NAME, "hsseinmz/arcd")
 
 
 def load_wikipedia(corpus_size=500):
     """Load Arabic Wikipedia dataset from disk or download and cache it."""
-    from datasets import load_dataset, load_from_disk
-
-    wiki_path = os.path.join(DATA_PATH, WIKIPEDIA_CACHE_NAME)
-    
-    if os.path.exists(wiki_path):
-        # Load from disk if already cached
-        wiki = load_from_disk(wiki_path)
-        # Return only the requested corpus size
-        if corpus_size < len(wiki):
-            return wiki.select(range(corpus_size))
-        return wiki
-    else:
-        # Download and cache full dataset (5000 samples)
-        print(f"Downloading Arabic Wikipedia ({corpus_size} samples)...")
-        wiki_ar = load_dataset(
-            "wikimedia/wikipedia", 
-            "20231101.ar", 
-            split="train[:5000]"
-        )
-        os.makedirs(DATA_PATH, exist_ok=True)
-        wiki_ar.save_to_disk(wiki_path)
-        print("Arabic Wikipedia dataset saved to:", wiki_path)
-        # Return only the requested corpus size
-        if corpus_size < len(wiki_ar):
-            return wiki_ar.select(range(corpus_size))
-        return wiki_ar
+    wiki = _load_cached_dataset(
+        WIKIPEDIA_CACHE_NAME, "wikimedia/wikipedia", name="20231101.ar", split="train[:5000]"
+    )
+    if corpus_size < len(wiki):
+        return wiki.select(range(corpus_size))
+    return wiki
 
 
 if __name__ == "__main__":
-    # Download and cache both datasets on first run
-    print("Downloading datasets...")
+    from dotenv import load_dotenv
+
+    load_dotenv()
     load_arcd()
     load_wikipedia()
     print("✓ All datasets cached locally")
