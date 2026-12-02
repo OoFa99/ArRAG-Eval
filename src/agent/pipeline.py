@@ -17,6 +17,7 @@ from langgraph.graph import StateGraph, END
 from src.agent.decomposer import decompose_query
 from src.agent.ollama_client import generate_json, generate_text, OllamaGenerationError
 from src.config import ExperimentConfig
+from src.retrieval.evidence import deduplicate_evidence
 
 logger = logging.getLogger(__name__)
 
@@ -138,15 +139,8 @@ def retrieve_node(state: PipelineState, vector_store, config: ExperimentConfig) 
         
         logger.info(f"Retrieved {len(chunks)} chunks")
     
-    # Deduplicate by chunk ID (in case same chunk retrieved for multiple sub-queries)
-    seen_ids = set()
-    deduplicated = []
-    for chunk in all_chunks:
-        if chunk["id"] not in seen_ids:
-            deduplicated.append(chunk)
-            seen_ids.add(chunk["id"])
-    
-    logger.info(f"Total unique chunks after dedup: {len(deduplicated)}")
+    deduplicated = deduplicate_evidence(all_chunks)
+    logger.info("Kept %d of %d retrieved passages after deduplicating evidence", len(deduplicated), len(all_chunks))
     
     return {
         **state,

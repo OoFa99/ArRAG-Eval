@@ -21,7 +21,7 @@ def metrics_runner(request, monkeypatch, tmp_path):
     monkeypatch.setattr(runner, "load_wikipedia", Mock())
     monkeypatch.setattr(runner, "prepare_wikipedia_index", Mock(return_value=SimpleNamespace(fingerprint="test-index")))
     monkeypatch.setattr(runner, "open_wikipedia_index", Mock())
-    return runner, f"{prefix}-test-index.json", scores_name
+    return runner, f"{prefix}-dedup-v1-test-index.json", scores_name
 
 
 def test_metrics_runner_writes_fresh_results_and_scores_under_outputs(metrics_runner, monkeypatch, tmp_path):
@@ -30,6 +30,9 @@ def test_metrics_runner_writes_fresh_results_and_scores_under_outputs(metrics_ru
     historical_scores.write_text("[]", encoding="utf-8")
     old_cache = tmp_path / cache_name.replace("test-index", "old-index")
     old_cache.write_text("[]", encoding="utf-8")
+    old_format_cache = tmp_path / "outputs" / cache_name.replace("-dedup-v1", "")
+    old_format_cache.parent.mkdir()
+    old_format_cache.write_text("[]", encoding="utf-8")
     results = [{"question": "أين القاهرة؟", "answer": "في مصر", "retrieved_chunks": [{"text": "القاهرة في مصر"}]}]
     validation = Dataset.from_dict({"question": [results[0]["question"]]})
     monkeypatch.setattr(runner, "load_arcd", lambda: {"validation": validation})
@@ -53,6 +56,7 @@ def test_metrics_runner_writes_fresh_results_and_scores_under_outputs(metrics_ru
     assert json.loads((output_dir / scores_name).read_text(encoding="utf-8")) == [score]
     mlflow.log_dict.assert_called_once_with([score], scores_name)
     assert historical_scores.read_text(encoding="utf-8") == old_cache.read_text(encoding="utf-8") == "[]"
+    assert old_format_cache.read_text(encoding="utf-8") == "[]"
     assert not (tmp_path / cache_name).exists()
 
 

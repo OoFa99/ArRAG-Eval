@@ -17,6 +17,7 @@ from src.agent.pipeline import ArRAGPipeline
 from src.evaluation.judge import LLMJudge
 from src.evaluation.metrics import RAGEvaluator
 from src.evaluation.result_files import OUTPUTS_DIR, read_cached_results, write_results
+from src.retrieval.evidence import EVIDENCE_FORMAT
 
 load_dotenv()
 
@@ -29,7 +30,7 @@ def get_pipeline_results(config):
     """Reuse the article-level output cache if present, otherwise run the pipeline."""
     wiki = load_wikipedia(corpus_size=config.corpus_size)
     index = prepare_wikipedia_index(wiki, config)
-    outputs_path = OUTPUTS_DIR / f"{SEMANTIC_OUTPUTS_PREFIX}-{index.fingerprint}.json"
+    outputs_path = OUTPUTS_DIR / f"{SEMANTIC_OUTPUTS_PREFIX}-{EVIDENCE_FORMAT}-{index.fingerprint}.json"
     cached_results = read_cached_results(outputs_path)
     if cached_results is not None:
         return cached_results

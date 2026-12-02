@@ -8,7 +8,7 @@ The [project TODO](TODO.md) tracks benchmark fixes, implementation work, and fol
 
 1. The corpus loader fetches ARCD and a subset of Arabic Wikipedia. The experiment runners split each article using the configured chunking strategy and normalize the searchable text. [Corpus loader](src/data/corpus_download.py) · [Wikipedia chunking](src/data/wikipedia_chunks.py)
 2. The retrieval store embeds chunks with `intfloat/multilingual-e5-small` and stores them in Qdrant for dense search. BM25 normalizes questions and passages the same way and ranks passages that share a token with the question. It rebuilds from all Qdrant pages on reopen and orders ties by chunk ID. Hybrid search combines the dense and keyword rankings with reciprocal rank fusion. [Retrieval store](src/retrieval/qdrant_store.py) · [Restart regression test](tests/test_qdrant_restart.py)
-3. The LangGraph pipeline retrieves chunks and sends them to Ollama with the question. In agentic mode, it can break complex questions into sub-queries, retrieve for each, deduplicate chunks by ID, and assess context sufficiency. The graph proceeds directly from that check to generation. [Pipeline](src/agent/pipeline.py)
+3. The LangGraph pipeline retrieves passages and deduplicates them before sending context to Ollama. It keeps the first copy of each chunk ID or exact text and drops spans already covered by earlier passages from the same source. If at least 80% of a later span is already covered, it trims repeated text at the edges and keeps source offsets for the remaining passage. In agentic mode, the pipeline can retrieve for separate sub-queries and check context sufficiency before generation. [Pipeline](src/agent/pipeline.py) · [Evidence deduplication](src/retrieval/evidence.py)
 4. The scored runners use RAGEvaluator with the Ollama judge, then write per-question outputs and log aggregate metrics and artifacts to MLflow. [Metrics](src/evaluation/metrics.py) · [Judge](src/evaluation/judge.py)
 
 The scored runners use the ARCD questions without using the reference answers. The pipeline's `evaluation_scores` field contains placeholder zeros. Use the evaluator output or the MLflow metrics for scored results. [Experiment presets](src/config.py)
@@ -75,7 +75,7 @@ When an experiment opens an index, it creates a collection only if Qdrant report
 | `python -m experiments.run_ablation` | Shares one index across three retrieval configurations, writes per-configuration outputs in `outputs/`, and logs three MLflow runs. |
 | `python -m scripts.create_ablation_table` | Reads the experiment configured in the script and writes `outputs/ablation_table.md`. |
 
-The baseline and semantic metrics runners look for their fingerprinted answer cache in `outputs/` first, then for the same filename at the repository root. To rerun generation for that index, remove matching cache files from both locations. Git ignores `outputs/`.
+The baseline and semantic metrics runners look for an answer cache matching the index fingerprint and evidence format in `outputs/` first, then for the same filename at the repository root. To rerun generation for that combination, remove matching cache files from both locations. Git ignores `outputs/`.
 
 ### Live pipeline smoke test
 
