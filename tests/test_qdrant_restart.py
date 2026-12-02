@@ -70,7 +70,9 @@ def test_hybrid_rankings_survive_restart_and_load_all_pages(open_store):
 
     after = open_store()
     with closing(after.client):
-        assert after.hybrid_query(QUERY, top_k=5) == hybrid
+        results, dense_count, bm25_count = after.hybrid_query_with_counts(QUERY, top_k=5)
+        assert results == hybrid
+        assert (dense_count, bm25_count) == (3, 2)
         pages = after.client.scroll.call_args_list
         assert len(pages) == 2
         assert pages[0].kwargs["offset"] is None
@@ -113,8 +115,13 @@ def test_hybrid_uses_only_dense_ranking_when_no_keywords_match(open_store, monke
 
         assert store.bm25_query("الفيوم؟") == []
         assert store.bm25_query(" ؟! ") == []
-        assert store.hybrid_query("الفيوم؟") == [{"id": "cairo_chunk_0", "text": CAPITAL, "score": 1 / 61}]
+        sparse = Mock(wraps=store.bm25_query)
+        monkeypatch.setattr(store, "bm25_query", sparse)
+        results, dense_count, bm25_count = store.hybrid_query_with_counts("الفيوم؟")
+        assert results == [{"id": "cairo_chunk_0", "text": CAPITAL, "score": 1 / 61}]
+        assert (dense_count, bm25_count) == (1, 0)
         dense.assert_called_once_with("الفيوم؟", top_k=20)
+        sparse.assert_called_once_with("الفيوم؟", top_k=20)
 
 
 def test_store_creates_only_a_missing_collection(open_store, monkeypatch):

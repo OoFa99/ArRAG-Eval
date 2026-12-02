@@ -515,6 +515,13 @@ class VectorStoreQdrant:
         Example:
             >>> results = store.hybrid_query("ML algorithms", top_k=5)
         """
+        results, _, _ = self.hybrid_query_with_counts(query_text, top_k=top_k, k=k)
+        return results
+
+    def hybrid_query_with_counts(
+        self, query_text: str, top_k: int = 10, k: int = 60,
+    ) -> tuple[List[Dict[str, Any]], int, int]:
+        """Return fused results and the dense and BM25 candidate counts before fusion."""
         # Get results from both methods
         semantic = self.query(query_text, top_k=top_k * 2)
         bm25 = self.bm25_query(query_text, top_k=top_k * 2)
@@ -551,7 +558,7 @@ class VectorStoreQdrant:
             reverse=True
         )
         
-        return [
+        results = [
             {
                 "id": doc_id,
                 "score": data["score"],
@@ -560,6 +567,7 @@ class VectorStoreQdrant:
             }
             for doc_id, data in sorted_results[:top_k]
         ]
+        return results, len(semantic), len(bm25)
     
     def delete_collection(self):
         """Delete entire collection (careful!)."""

@@ -46,7 +46,7 @@ def test_agentic_pipeline_and_judge_use_configured_ollama_endpoint(ollama_api, u
     ]
     config = ExperimentConfig(agentic=True, llm_model=CUSTOM_MODEL, ollama_host=CUSTOM_HOST)
     store = Mock()
-    store.hybrid_query.return_value = [{"id": "cairo", "text": passage, "score": 1.0}]
+    store.hybrid_query_with_counts.return_value = ([{"id": "cairo", "text": passage, "score": 1.0}], 1, 1)
 
     result = ArRAGPipeline(config, store).run(QUESTION)
     judge = LLMJudge(model=config.llm_model, host=config.ollama_host, language=config.language, use_cache=False)
@@ -55,6 +55,7 @@ def test_agentic_pipeline_and_judge_use_configured_ollama_endpoint(ollama_api, u
     assert result["answer"] == answer
     assert result["retrieval_stats"] == {
         "candidates_per_sub_query": [1, 1],
+        "candidates_before_fusion": [{"dense": 1, "bm25": 1}, {"dense": 1, "bm25": 1}],
         "context_passages": 1,
         "prompt_tokens": usage.get("prompt_eval_count"),
     }

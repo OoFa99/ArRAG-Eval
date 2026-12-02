@@ -79,6 +79,8 @@ The baseline and semantic metrics runners look for an answer cache matching the 
 
 New per-question outputs include `retrieval_stats`. `candidates_per_sub_query` counts the returned passages before deduplication, in the same order as `sub_queries`. `context_passages` counts the passages included in the answer prompt. `prompt_tokens` is Ollama's reported token count for that prompt, or `null` if no count was available. Older cached answers may lack these fields.
 
+`candidates_before_fusion` records the `dense` and `bm25` counts for each sub-query, in the same order. A count of `0` means that search ran and returned no candidates. A count of `null` means it was skipped or the backend did not report it.
+
 ### Live pipeline smoke test
 
 Start Qdrant and Ollama, then run the smoke test explicitly. The test requires successful HTTP responses from both services and uses a small Arabic corpus from the repository. It creates a temporary Qdrant collection and removes it when the test finishes.

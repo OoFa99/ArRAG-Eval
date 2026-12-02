@@ -1,6 +1,8 @@
 from types import SimpleNamespace
 from unittest.mock import Mock
 
+import pytest
+
 from src.agent import pipeline
 from src.agent.ollama_client import OllamaGenerationError, TextGeneration
 from src.config import ExperimentConfig
@@ -32,7 +34,10 @@ def test_pipeline_deduplicates_context_before_sufficiency_and_generation(monkeyp
     shifted = passage("shifted", article, article.index("عاصمة"), len(article))
     related = {"id": "legacy", "text": "تضم القاهرة أحياء تاريخية", "score": 0.5}
     store = Mock()
-    store.hybrid_query.side_effect = [[first, duplicate_text], [first, contained, shifted, related]]
+    store.hybrid_query_with_counts.side_effect = [
+        ([first, duplicate_text], 2, 1),
+        ([first, contained, shifted, related], 4, 0),
+    ]
     sufficiency = Mock(return_value={"is_sufficient": True, "missing_info": "nothing"})
     generate = Mock(return_value=TextGeneration("القاهرة عاصمة مصر وتأسست عام 969.", prompt_tokens=132))
     monkeypatch.setattr(pipeline, "decompose_query", Mock(return_value=["أين تقع القاهرة؟", "متى تأسست؟"]))
@@ -44,7 +49,10 @@ def test_pipeline_deduplicates_context_before_sufficiency_and_generation(monkeyp
     chunks = result["retrieved_chunks"]
     assert [chunk["id"] for chunk in chunks] == ["first", "shifted", "legacy"]
     assert result["retrieval_stats"] == {
-        "candidates_per_sub_query": [2, 4], "context_passages": 3, "prompt_tokens": 132,
+        "candidates_per_sub_query": [2, 4],
+        "candidates_before_fusion": [{"dense": 2, "bm25": 1}, {"dense": 4, "bm25": 0}],
+        "context_passages": 3,
+        "prompt_tokens": 132,
     }
     assert chunks[0] == first
     assert chunks[1]["text"] == preprocess_text(tail)
@@ -60,7 +68,7 @@ def test_pipeline_deduplicates_context_before_sufficiency_and_generation(monkeyp
 
 
 def test_generation_failure_keeps_retrieval_counts_and_leaves_prompt_tokens_unknown(monkeypatch):
-    store = Mock()
+    store = Mock(spec=["hybrid_query"])
     store.hybrid_query.return_value = [{"id": "cairo", "text": "القاهرة عاصمة مصر", "score": 1.0}]
     generate = Mock(side_effect=OllamaGenerationError("No answer"))
     monkeypatch.setattr(pipeline, "get_client", Mock(return_value=SimpleNamespace(generate_with_usage=generate)))
@@ -69,8 +77,28 @@ def test_generation_failure_keeps_retrieval_counts_and_leaves_prompt_tokens_unkn
 
     assert result["answer"] == "Error: Could not generate answer"
     assert result["retrieval_stats"] == {
-        "candidates_per_sub_query": [1], "context_passages": 1, "prompt_tokens": None,
+        "candidates_per_sub_query": [1],
+        "candidates_before_fusion": [{"dense": None, "bm25": None}],
+        "context_passages": 1,
+        "prompt_tokens": None,
     }
+
+
+@pytest.mark.parametrize(("retriever", "method", "counts"), [
+    ("dense", "query", {"dense": 1, "bm25": None}),
+    ("bm25", "bm25_query", {"dense": None, "bm25": 1}),
+])
+def test_single_retriever_reports_only_the_search_it_ran(retriever, method, counts):
+    store = Mock(spec=[method])
+    lookup = getattr(store, method)
+    lookup.return_value = [{"id": "cairo", "text": "القاهرة عاصمة مصر", "score": 1.0}]
+    config = ExperimentConfig(retriever_type=retriever)
+
+    result = pipeline.retrieve_node({"sub_queries": ["القاهرة"]}, store, config)
+
+    assert result["candidates_per_sub_query"] == [1]
+    assert result["candidates_before_fusion"] == [counts]
+    lookup.assert_called_once_with("القاهرة", top_k=config.top_k)
 
 
 def test_overlaps_are_only_trimmed_when_the_source_text_matches():

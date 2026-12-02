@@ -43,6 +43,7 @@ class PipelineState(TypedDict):
     retrieved_chunks: List[Dict[str, Any]]  # List of {"text": str, "id": str, "score": float}
     all_retrieved_chunks: List[Dict[str, Any]]  # Merged across all sub-queries
     candidates_per_sub_query: list[int]
+    candidates_before_fusion: list[dict[str, int | None]]
     
     # Sufficiency check
     is_sufficient: bool
@@ -122,24 +123,32 @@ def retrieve_node(state: PipelineState, vector_store, config: ExperimentConfig) 
     sub_queries = state["sub_queries"]
     all_chunks = []
     candidate_counts = []
+    candidates_before_fusion = []
     
     for sub_query in sub_queries:
         logger.info(f"Retrieving for sub-query: {sub_query}"
                     f"(retriever={config.retriever_type}, top_k={config.top_k})"
         )
         
-        # Call vector store's hybrid_query (already includes dense + bm25 + RRF)
+        dense_count = bm25_count = None
         if config.retriever_type == "dense":
             chunks = vector_store.query(sub_query, top_k=config.top_k)
+            dense_count = len(chunks)
         elif config.retriever_type == "bm25":
             chunks = vector_store.bm25_query(sub_query, top_k=config.top_k)
+            bm25_count = len(chunks)
         elif config.retriever_type == "hybrid":
-            chunks = vector_store.hybrid_query(sub_query, top_k=config.top_k, k=config.rrf_k)
+            query_with_counts = getattr(vector_store, "hybrid_query_with_counts", None)
+            if callable(query_with_counts):
+                chunks, dense_count, bm25_count = query_with_counts(sub_query, top_k=config.top_k, k=config.rrf_k)
+            else:
+                chunks = vector_store.hybrid_query(sub_query, top_k=config.top_k, k=config.rrf_k)
         else:
             raise ValueError(f"Unknown retriever_type: {config.retriever_type!r}")        
         
         all_chunks.extend(chunks)
         candidate_counts.append(len(chunks))
+        candidates_before_fusion.append({"dense": dense_count, "bm25": bm25_count})
         
         logger.info(f"Retrieved {len(chunks)} chunks")
     
@@ -151,6 +160,7 @@ def retrieve_node(state: PipelineState, vector_store, config: ExperimentConfig) 
         "retrieved_chunks": deduplicated,
         "all_retrieved_chunks": deduplicated,
         "candidates_per_sub_query": candidate_counts,
+        "candidates_before_fusion": candidates_before_fusion,
     }
 
 
@@ -451,6 +461,7 @@ class ArRAGPipeline:
             "retrieved_chunks": [],
             "all_retrieved_chunks": [],
             "candidates_per_sub_query": [],
+            "candidates_before_fusion": [],
             "is_sufficient": False,
             "sufficiency_reason": "",
             "iteration": 0,
@@ -473,6 +484,7 @@ class ArRAGPipeline:
             "retrieved_chunks": final_state["all_retrieved_chunks"],
             "retrieval_stats": {
                 "candidates_per_sub_query": final_state["candidates_per_sub_query"],
+                "candidates_before_fusion": final_state["candidates_before_fusion"],
                 "context_passages": len(final_state["all_retrieved_chunks"]),
                 "prompt_tokens": final_state["prompt_tokens"],
             },
