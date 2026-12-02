@@ -15,7 +15,7 @@ import logging
 from langgraph.graph import StateGraph, END
 
 from src.agent.decomposer import decompose_query
-from src.agent.ollama_client import generate_json, generate_text, OllamaGenerationError
+from src.agent.ollama_client import generate_json, get_client, OllamaGenerationError
 from src.config import ExperimentConfig
 from src.retrieval.evidence import deduplicate_evidence
 
@@ -42,6 +42,7 @@ class PipelineState(TypedDict):
     # Retrieval
     retrieved_chunks: List[Dict[str, Any]]  # List of {"text": str, "id": str, "score": float}
     all_retrieved_chunks: List[Dict[str, Any]]  # Merged across all sub-queries
+    candidates_per_sub_query: list[int]
     
     # Sufficiency check
     is_sufficient: bool
@@ -52,6 +53,7 @@ class PipelineState(TypedDict):
     # Generation
     answer: str
     answer_generated: bool
+    prompt_tokens: int | None
     
     # Evaluation
     evaluation_scores: Dict[str, float]  # {"faithfulness": 0.82, "answer_relevance": 0.76, ...}
@@ -119,6 +121,7 @@ def retrieve_node(state: PipelineState, vector_store, config: ExperimentConfig) 
     """
     sub_queries = state["sub_queries"]
     all_chunks = []
+    candidate_counts = []
     
     for sub_query in sub_queries:
         logger.info(f"Retrieving for sub-query: {sub_query}"
@@ -136,6 +139,7 @@ def retrieve_node(state: PipelineState, vector_store, config: ExperimentConfig) 
             raise ValueError(f"Unknown retriever_type: {config.retriever_type!r}")        
         
         all_chunks.extend(chunks)
+        candidate_counts.append(len(chunks))
         
         logger.info(f"Retrieved {len(chunks)} chunks")
     
@@ -145,7 +149,8 @@ def retrieve_node(state: PipelineState, vector_store, config: ExperimentConfig) 
     return {
         **state,
         "retrieved_chunks": deduplicated,
-        "all_retrieved_chunks": deduplicated
+        "all_retrieved_chunks": deduplicated,
+        "candidates_per_sub_query": candidate_counts,
     }
 
 
@@ -270,23 +275,25 @@ Answer:"""
     logger.info("Generating answer from context")
     
     try:
-        answer = generate_text(
+        generation = get_client(model=config.llm_model, host=config.ollama_host).generate_with_usage(
             prompt=generation_prompt,
-            model=config.llm_model,
-            host=config.ollama_host,
             max_tokens=500,
             temperature=0.7,
-        ).strip()
+        )
+        answer = generation.text
+        prompt_tokens = generation.prompt_tokens
         logger.info(f"Generated answer: {answer[:200]}...")
         
     except OllamaGenerationError as e:
         logger.error(f"Generation failed: {e}")
         answer = "Error: Could not generate answer"
+        prompt_tokens = None
     
     return {
         **state,
         "answer": answer,
-        "answer_generated": True
+        "answer_generated": True,
+        "prompt_tokens": prompt_tokens,
     }
 
 
@@ -443,12 +450,14 @@ class ArRAGPipeline:
             "sub_queries": [],
             "retrieved_chunks": [],
             "all_retrieved_chunks": [],
+            "candidates_per_sub_query": [],
             "is_sufficient": False,
             "sufficiency_reason": "",
             "iteration": 0,
             "max_iterations": self.config.max_iterations,
             "answer": "",
             "answer_generated": False,
+            "prompt_tokens": None,
             "evaluation_scores": {},
             "evaluation_complete": False
         }
@@ -462,6 +471,11 @@ class ArRAGPipeline:
             "sub_queries": final_state["sub_queries"],
             "is_decomposed": final_state["is_decomposed"],
             "retrieved_chunks": final_state["all_retrieved_chunks"],
+            "retrieval_stats": {
+                "candidates_per_sub_query": final_state["candidates_per_sub_query"],
+                "context_passages": len(final_state["all_retrieved_chunks"]),
+                "prompt_tokens": final_state["prompt_tokens"],
+            },
             "answer": final_state["answer"],
             "evaluation_scores": final_state["evaluation_scores"],
             "iterations": final_state["iteration"]

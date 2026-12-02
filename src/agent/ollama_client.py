@@ -3,6 +3,7 @@ Ollama Client - Minimal compatible wrapper for the existing LLMJudge.
 Uses Qwen2.5:3B as requested.
 """
 
+from dataclasses import dataclass
 import json
 import logging
 import time
@@ -19,6 +20,13 @@ DEFAULT_HOST = "http://localhost:11434"
 
 class OllamaGenerationError(RuntimeError):
     """Raised when Ollama generation fails after all retry attempts."""
+
+
+@dataclass(frozen=True)
+class TextGeneration:
+    text: str
+    prompt_tokens: int | None = None
+
 
 class OllamaClient:
     """
@@ -152,18 +160,26 @@ class OllamaClient:
                  max_tokens: Optional[int] = None,
                  json_mode: bool = False,
                  think: Optional[bool] = None) -> str:
-        """
-        Generate a text completion. Mirrors the old
-        `model.generate_content(prompt).text` pattern from google.generativeai.
+        """Generate a text completion."""
+        return self.generate_with_usage(
+            prompt=prompt,
+            system_instruction=system_instruction,
+            temperature=temperature,
+            max_tokens=max_tokens,
+            json_mode=json_mode,
+            think=think,
+        ).text
 
-        Args:
-            think: Override the client's default_think for this call only.
-
-        Raises:
-            OllamaGenerationError: If all retry attempts fail, or every
-                attempt returns an empty response (most commonly: Qwen3
-                spent the whole num_predict budget thinking).
-        """
+    def generate_with_usage(
+        self,
+        prompt: str,
+        system_instruction: str | None = None,
+        temperature: float | None = None,
+        max_tokens: int | None = None,
+        json_mode: bool = False,
+        think: bool | None = None,
+    ) -> TextGeneration:
+        """Return the answer and the prompt token count reported by Ollama."""
         messages = []
         if system_instruction:
             messages.append({"role": "system", "content": system_instruction})
@@ -197,7 +213,7 @@ class OllamaClient:
                         f"Ollama returned an empty response{hint}"
                     )
 
-                return content
+                return TextGeneration(text=content, prompt_tokens=getattr(response, "prompt_eval_count", None))
             except (ResponseError, RequestError) as e:
                 last_error = e
                 logger.error(f"Ollama API error (attempt {attempt}/{self.max_retries}): {e}")

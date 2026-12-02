@@ -29,18 +29,19 @@ def ollama_api(monkeypatch):
     return api, factory
 
 
-def response(content):
-    return SimpleNamespace(message=SimpleNamespace(content=content))
+def response(content, **metadata):
+    return SimpleNamespace(message=SimpleNamespace(content=content), **metadata)
 
 
-def test_agentic_pipeline_and_judge_use_configured_ollama_endpoint(ollama_api):
+@pytest.mark.parametrize("usage", [{"prompt_eval_count": 184}, {}], ids=["reports-usage", "omits-usage"])
+def test_agentic_pipeline_and_judge_use_configured_ollama_endpoint(ollama_api, usage):
     api, factory = ollama_api
     passage = "تأسست القاهرة عام 969 وتقع في مصر."
     answer = "تقع القاهرة في مصر وتأسست عام 969."
     api.chat.side_effect = [
         response(json.dumps({"sub_queries": SUB_QUERIES})),
         response(json.dumps({"is_sufficient": True, "missing_info": "nothing"})),
-        response(answer),
+        response(answer, **usage),
         response(json.dumps({"supported": True})),
     ]
     config = ExperimentConfig(agentic=True, llm_model=CUSTOM_MODEL, ollama_host=CUSTOM_HOST)
@@ -52,6 +53,11 @@ def test_agentic_pipeline_and_judge_use_configured_ollama_endpoint(ollama_api):
 
     assert result["sub_queries"] == SUB_QUERIES
     assert result["answer"] == answer
+    assert result["retrieval_stats"] == {
+        "candidates_per_sub_query": [1, 1],
+        "context_passages": 1,
+        "prompt_tokens": usage.get("prompt_eval_count"),
+    }
     assert judge.is_claim_supported(result["answer"], result["retrieved_chunks"][0]["text"])
 
     factory.assert_called_once()

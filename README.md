@@ -77,6 +77,8 @@ When an experiment opens an index, it creates a collection only if Qdrant report
 
 The baseline and semantic metrics runners look for an answer cache matching the index fingerprint and evidence format in `outputs/` first, then for the same filename at the repository root. To rerun generation for that combination, remove matching cache files from both locations. Git ignores `outputs/`.
 
+New per-question outputs include `retrieval_stats`. `candidates_per_sub_query` counts the returned passages before deduplication, in the same order as `sub_queries`. `context_passages` counts the passages included in the answer prompt. `prompt_tokens` is Ollama's reported token count for that prompt, or `null` if no count was available. Older cached answers may lack these fields.
+
 ### Live pipeline smoke test
 
 Start Qdrant and Ollama, then run the smoke test explicitly. The test requires successful HTTP responses from both services and uses a small Arabic corpus from the repository. It creates a temporary Qdrant collection and removes it when the test finishes.
